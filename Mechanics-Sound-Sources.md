@@ -81,6 +81,16 @@ Therefore, from one knob in `(0, 1]`:
 The fan's numbers are exactly what it shipped with before volume existed —
 the law was chosen so the validated world did not move.
 
+**What the ladder is NOT.** It is a factor of 1.33, while one wall
+(`SOURCE_THROUGH = 0.3`) is a factor of 3.33. So a source's standing image
+is a **composite of loudness and geometry**, never loudness alone: the quiet
+fan beside you reads 0.75 while the loud radio one wall east reads 0.30, and
+that is correct — a quiet thing in the room genuinely does sound louder than
+a loud thing next door. The ladder shows itself at *equal wall count*, and
+that is where it is pinned (`radio_wave.rs`). What actually tells two
+sources apart in play is the whole voice: reach (whether you feel it here at
+all), cadence, spread, and the gain every wave paints on what it washes.
+
 **Why one knob and not three:** a designer cannot author a "loud" source
 that dies after three metres. Reach is not independently settable, so the
 knobs cannot contradict each other.
@@ -202,6 +212,10 @@ and echo rays strike the fan where it actually points.
   refused loudly: by then derivation has pushed an empty wall table and
   coloured every id without the sources' anchors, and nothing later repairs
   either.
+- **`wave_speed` and `cadence` carry range hints with positive minimums.**
+  Volume and cone width are clamped in Rust; these two cross from the
+  Inspector into the pool raw, and the pool rightly refuses a non-positive
+  speed — once per beat, forever. The hint stops the state being authored.
 - **A source that MOVES must report `sweep_margin`.** The level takes a
   source's object-id anchor from the box its meshes fill at derivation time
   — one frame of a sweep. Without the margin, a prop just outside that still
