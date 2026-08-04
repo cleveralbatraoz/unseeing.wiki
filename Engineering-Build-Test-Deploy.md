@@ -1,0 +1,169 @@
+# Engineering — Build, Test, Deploy
+
+The parts that are not the game but will cost you a day if you learn them by
+running into them.
+
+Sources of truth: `ci/pipeline.sh` (the single gate), `deploy.sh`,
+`rust/rust-toolchain.toml`, `rust/build-wasm.sh`, `.godot-version`,
+`ci/gdunit4.lock`, `test/`.
+
+---
+
+## 1. Toolchains, and why there are two
+
+| pinned in | channel | used for |
+|---|---|---|
+| `rust/rust-toolchain.toml` | **stable** (1.97.1) | every native build, test, clippy run — laptop, droplet and CI compile with the identical compiler |
+| `rust/build-wasm.sh` | **nightly** | wasm **only** — gdext's web build needs `-Zbuild-std` and `-Zemscripten-wasm-eh`, both nightly-only |
+
+**Never promote that nightly into `rust-toolchain.toml`.** It would put
+desktop and CI on a moving compiler and forfeit the reproducibility the
+stable pin exists for. Never advance the nightly without testing the wasm
+build: the wasm-EH flag is the known trap.
+
+Also pinned: the Emscripten version (must match the Godot build), the link
+flags (must match Godot's web export settings), and Godot itself
+(`.godot-version`; `ci/pipeline.sh` refuses a mismatched binary).
+
+**Only ONE Rust GDExtension can live in a wasm export.** Every native system
+joins the single crate. This is a gdext limitation, not a preference.
+
+Architecture independence is a requirement: no arch-specific code paths or
+intrinsics. The core builds for x86_64 + aarch64 on every desktop platform,
+plus wasm32.
+
+## 2. The gate — `ci/pipeline.sh`
+
+One script, pure POSIX sh, same on a laptop, the droplet, or cloud CI.
+Stages in order:
+
+1. **repository hygiene** (`test/repo_hygiene.sh`) — cheapest gate, no Godot
+   and no network, so a stray export binary fails in milliseconds.
+2. **vendored gdUnit4 integrity** (`ci/vendor-gdunit4.sh verify`) — the test
+   bench is third-party code nothing else in the pipeline would notice
+   drifting.
+3. **rust gates** — `cargo fmt --check`, `cargo clippy --all-targets -D
+   warnings`, `cargo test`, `cargo build --release`.
+4. **gdscript format + lint** — `gdformat --check` and `gdlint` over
+   `game/scripts` and `game/tests`.
+5. **import + headless boot check** — greps the log for `SCRIPT ERROR`,
+   `SHADER ERROR`, `Parse Error`, `ERROR: Failed to`.
+6. **unit tests** — gdUnit4 headless CLI over `game/tests`.
+7. wasm build → strict web export → precompression → **browser smoke test**
+   (headless-Chrome DevTools probes, `test/web_smoke.sh`) → atomic deploy →
+   **HTTPS byte-verify**.
+
+Useful env knobs: `SKIP_EXPORT=1` (checks only — the fast loop),
+`SKIP_SMOKE=1`, `GODOT=`, `PREBUILT_RUST=1`, `DEPLOY_DIR`, `CHECK_URL`.
+
+### Reading a failure
+gdUnit's exit codes are not just pass/fail:
+
+| exit | meaning |
+|---|---|
+| 0 | green |
+| 100 | test failures — read `game/reports/report_N/results.xml` |
+| 101 | **orphans**: a test allocated a Godot object and never freed it. Wrap it in `auto_free(...)`. |
+| 105 | script errors during discovery — usually a **GDScript parse error** treated as an error |
+| 134 / signal 11 | a crash, very often the engine falling over *after* a parse error. Look above the backtrace for `Parse Error` before chasing memory. |
+
+A parse error that will bite you repeatedly: reading a `Dictionary` value
+straight into a typed parameter. `_depth(d["box"], …)` fails with *"the
+argument requires the subtype AABB but the supertype Variant was
+provided"*. Bind it to a typed local first.
+
+Another: GDScript is statically checked against the **declared** type. The
+sound-source and solid abstractions are Rust *traits*, so gdext publishes no
+common GDScript base class. A suite must either cast to the concrete class
+or read the shared surface by name (`source.get("data_mat")`).
+
+## 3. Tests
+
+- **Rust pure modules** — `cargo test`, no Godot runtime. This is where every
+  law is pinned. 139 cases.
+- **gdUnit4 suites** (`game/tests/`) — engine-level: node behaviour, scene
+  invariants, cross-language shader contracts. 22 suites, 121 cases.
+- **Shader contracts** — `data_skins_test.gd` and `shader_contract_test.gd`
+  read the shader **sources as text** and assert the GLSL matches its Rust
+  reference line by line. The sight math lives in three places at once and
+  none of them can see another break.
+- **Browser smoke** (`test/`) — headless-Chrome DevTools probes against the
+  real web export.
+- **Visual** — movie-maker frame rendering (`godot --write-movie`, under
+  `caffeinate -dis` on macOS).
+
+Every behaviour change starts with a test. Each commit is green: the test
+and the code that makes it pass land together.
+
+## 4. Vendored gdUnit4 — never a submodule
+
+Godot resolves addons as project resources, so the framework must live in
+the tree (`game/addons/`). It is **not** a submodule: upstream ships no
+`.uid` sidecars, Godot mints hundreds on import, and inside a submodule they
+are permanently dirty and uncommittable.
+
+The copy is pinned by `ci/gdunit4.lock` (repo, tag, commit, and two
+fingerprints — upstream's shipped source and our resulting tree, executable
+bits included). `ci/vendor-gdunit4.sh update <tag>` is the only sanctioned
+way to change it; `verify` runs on every build. The pre-commit hook
+deliberately skips `game/addons/`.
+
+**In-editor self-updaters stay off** (`game/project.godot`). gdUnit4's would
+poll GitHub on project open and, on one click, delete the addon and unpack
+an unreviewed release over it.
+
+## 5. Binary assets: keep them out
+
+The repo is source-only — the perception laws *are* an asset budget of zero.
+As of the 2026-08-04 audit the whole tracked binary payload is 10 PNGs /
+700 KB, every one at exactly one revision, none of it reaching a shipped
+artifact.
+
+- **Never commit build output**: exports, `.pck`, `.wasm`, `target/`,
+  `--write-movie` frames, reports. `.githooks/pre-commit` rejects any staged
+  file over 5 MiB (`ALLOW_BIG=1` to override deliberately).
+- **Do commit** `.import` and `.uid` sidecars — Godot's docs require it.
+- **git-lfs is rejected, not deferred.** The deploy pushes to a *bare* repo
+  whose post-receive hook does `git archive | tar -x`; with no filter
+  configured it would ship 130-byte pointer files and fail silently. Same
+  verdict for git-annex, DVC and external object storage.
+- Reopen only on a real trigger: a single file over ~50 MiB, `size-pack`
+  over ~500 MB, or **any binary reaching its 5th revision**.
+
+## 6. Deploy
+
+`deploy.sh` pushes to the `production` remote (a bare repo on the droplet)
+whose post-receive hook runs `ci/pipeline.sh` against a tar extract of the
+pushed commit.
+
+Traps that have each cost a real deploy:
+
+- **`git push` succeeds even when the post-receive hook FAILS.** Never
+  believe a green push. `deploy.sh` now reads the build stamp off the live
+  page (`UNSEEING_BUILD`) and byte-verifies the served `index.html`.
+- **git exports a RELATIVE `GIT_DIR=.` to hook children**, which poisons
+  every `git` call inside the pipeline. The hook must scrub its environment.
+- **`infra/` is only a versioned copy of the hook.** The live hook is the
+  one on the droplet; `scp` it.
+- The pipeline's HTTPS verify curls the server's own **IP** with `-k`,
+  because the certificate is issued for a hostname a bare-IP request does
+  not present.
+
+## 7. Parallel sessions: one worktree each
+
+Multiple sessions and agents modify this repo at once. **Never work directly
+in the shared main checkout.** `git worktree add .claude/worktrees/<task>
+-b <task>`, do all work there, land it as small green commits, remove the
+worktree when done.
+
+Practical hazard: a shell's working directory persists between commands.
+A relative `rm` or `git checkout` meant for the worktree will happily hit
+the main checkout. Use absolute paths for anything destructive.
+
+## 8. Movie-maker determinism
+
+Frame-by-frame comparison runs are only meaningful as **warm-boot pairs**
+(record a baseline and the candidate under identical conditions); mouse
+movement can contaminate a run. And the always-on-top trick must stay a
+fragment `DEPTH` write — a vertex `POSITION` override produces full-screen
+projective sheets the moment geometry crosses the camera plane.

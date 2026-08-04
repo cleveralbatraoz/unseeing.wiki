@@ -1,0 +1,215 @@
+# Mechanics — Sound Sources
+
+A **sound source** is a thing in the world that makes noise the hero did not
+make: the fan, the radio, whatever comes next. They are the only sounds that
+survive a wall, which makes them the hero's landmarks — you find a room by
+feeling what is in it from outside.
+
+Sources of truth: `rust/src/sound_source.rs` (the laws, pure),
+`rust/src/nodes/source.rs` (the abstraction, engine boundary),
+`rust/src/fan_wave.rs` + `rust/src/nodes/fan.rs`,
+`rust/src/radio_wave.rs` + `rust/src/nodes/radio.rs`,
+`rust/src/nodes/level.rs::tick_sources`,
+`game/shaders/data_xray.gdshader`.
+
+---
+
+## 1. Why a trait and not a base class
+
+**gdext cannot derive one registered Godot class from another.** So "a radio
+IS a sound source" cannot be inheritance. It is a plain Rust trait published
+to the engine with `#[godot_dyn]`:
+
+```rust
+#[godot_dyn]
+impl SoundSource for SoundRadio { … }
+```
+
+That registers a `Class → dyn SoundSource` upcast in a global registry.
+`Gd::try_dynify::<dyn SoundSource>()` then turns *any* child node whose
+**dynamic** class implements it into a `DynGd<Node, dyn SoundSource>`. The
+level walks its subtree once and collects every source without naming a
+single concrete class:
+
+```rust
+if let Ok(solid) = child.clone().try_dynify::<dyn WaveSolid>() { … }
+else if let Ok(source) = child.clone().try_dynify::<dyn SoundSource>() { … }
+```
+
+The same mechanism carries `WaveSolid` for the four solid shapes. **Adding a
+third source class or a fifth shape requires no edit to `level.rs`.**
+
+Caveat worth knowing: `try_dynify` matches the *dynamic* class only — it
+will not find an `AsDyn` impl on a superclass. And `#[godot_dyn]` must be
+used in the same crate as the class, since `AsDyn` is a foreign trait.
+
+## 2. The trait
+
+```rust
+pub trait SoundSource {
+    fn hub(&self) -> Vector3;                 // where waves are born, right now
+    fn voice(&self) -> Voice;                 // volume, cadence, speed, spread
+    fn oids(&self) -> &'static [f64];         // the flat ids it paints its limbs with
+    fn inject(&mut self, pulses: Gd<RefCounted>, skin: Gd<Material>);
+    fn advance(&mut self, t: f64);            // clockwork + emit whatever falls due
+    fn set_image(&mut self, image: f64);      // standing silhouette strength
+    fn sweep_margin(&self) -> f64 { 0.0 }     // how far moving parts swing
+                                              // past the sampled pose
+}
+```
+
+`SourceRig` (same file) holds the two organs every source has: the cadence
+gate and the list of mesh limbs (so the standing image can reach all of
+them). It deliberately does **not** own `pulses`/`data_mat` — those stay
+visible in each node's own `#[var]` fields where a designer and a test can
+see them.
+
+## 3. THE VOLUME LAW
+
+> **Volume is amplitude.** A spherical wave's pressure falls as `p(r) = A/r`
+> and stays audible while `p(r) > p_min`, so the distance it carries is
+> `r_max = A / p_min` — **linear in amplitude**.
+
+Therefore, from one knob in `(0, 1]`:
+
+| derived | formula | fan (0.75) | radio (1.0) |
+|---|---|---|---|
+| reach | `FULL_REACH × volume`, `FULL_REACH = 12 m` | 9.0 m | 12.0 m |
+| pool gain | `volume` | 0.75 | 1.00 |
+| standing acoustic image | `volume` | 0.75 | 1.00 |
+
+The fan's numbers are exactly what it shipped with before volume existed —
+the law was chosen so the validated world did not move.
+
+**Why one knob and not three:** a designer cannot author a "loud" source
+that dies after three metres. Reach is not independently settable, so the
+knobs cannot contradict each other.
+
+`Volume::new` is total: NaN → silent, out-of-range → clamped. A gain outside
+`[0, 1]` would bleed into the pool's packed kind digits, so the clamp is
+correctness, not politeness.
+
+## 4. Spread — the other axis
+
+```rust
+pub enum Spread {
+    Even,                        // a radio fills its room; turning it changes nothing
+    Cone { cos_half: f64 },      // a directed wash, aimed at the instant of birth
+}
+```
+
+`Spread::beam(aim)` maps onto the pool's two lanes: `Even` throws the aim
+away and emits the ZERO beam vector (the pool's omnidirectional sentinel,
+`OMNI_COS = -2`), `Cone` carries the aim with its width.
+
+This is not cosmetic. In `data_core.gdshaderinc` the **cone gate comes
+first**, before the per-fragment wall loop: a fragment outside a directed
+wash's cone reveals nothing, so a swept source skips the expensive occlusion
+work for most of the screen. An even source pays the full loop wherever its
+radius reaches.
+
+## 5. Cadence
+
+`Cadence::every(interval)` is the gate every source's clock runs through
+(and the cat's idle presence too). Laws:
+
+- the first wave waits one full interval — a source does not sound at `t=0`;
+- a beat rebooks from **`t`**, not from the missed appointment, so a stalled
+  or jumped clock buys a single wave and never a backfilled burst;
+- a non-positive or non-finite interval **never fires** — a misconfigured
+  source is silent, not a wave every frame;
+- the interval is **live**: `SourceRig::beat` re-reads the voice and calls
+  `Cadence::retune` on every beat, so a cadence knob is as live as volume
+  and cone width. The appointment already booked stands and the new interval
+  governs every one after it, so a knob moved mid-flight never makes a
+  source jump, double-fire, or fall silent for longer than one old interval.
+
+## 6. The standing acoustic image
+
+A source is *always felt*, wave or no wave. It wears
+`data_xray.gdshader`, whose fragments write their depth inside the
+always-on-top BAND (see [Rendering](Mechanics-Rendering)) so the hardware
+depth test can never hide them behind the world — while two sources still
+resolve against each other by true distance — and whose reveal is
+
+```glsl
+float reveal = max(reveal_at(v_world), u_source_floor);
+```
+
+`u_source_floor` is an **instance uniform**, computed once per frame per
+source by `WaveLevel::tick_sources`:
+
+```
+image = voice.volume.image() × SOURCE_THROUGH ^ (walls between eye and hub)
+```
+
+Both halves of "per instance" are load-bearing:
+
+- **per object, not per fragment** — a per-fragment sight test would tear a
+  source's silhouette bright/dim along a wall's screen edge; the source must
+  dim as a coherent whole;
+- **per instance, not per material** — every source in the world shares one
+  acoustic-image material, so a material uniform would make the quiet fan
+  and the loud radio brighten and dim as a single object.
+
+(The reveal from waves actually in flight is still per-fragment
+wall-occluded in `reveal_at`, shared through the data core.)
+
+## 7. The two shipped sources
+
+| | **SoundFan** | **SoundRadio** |
+|---|---|---|
+| volume | 0.75 | **1.00** |
+| reach (derived) | 9 m | **12 m** |
+| spread | cone, `cos_half = 0.85` (~32°) | **even** |
+| aimed by | a head oscillating `±0.85 rad` at 0.55 rad/s | nothing — it has no front |
+| cadence | 0.4 s | 0.7 s |
+| wave speed | 4.5 m/s | 5.0 m/s |
+| slot pressure | 10.0 | ≈ 6.3 |
+| object ids | 0.33 housing, 0.63 blades | 0.05 case, 0.33 fascia |
+| moving parts | pivoting head (with a collider that swings), spinning blades | none |
+
+The fan's head carries a **real collider that pivots with it**, so the cane
+and echo rays strike the fan where it actually points.
+
+## 8. Adding a third source
+
+1. Write a pure module beside `fan_wave.rs` / `radio_wave.rs` holding its
+   shipped `Voice` (and any clockwork), with cargo tests for the laws that
+   make it *that thing*.
+2. Write `rust/src/nodes/<thing>.rs`: a `#[derive(GodotClass)] Node3D` with
+   `#[var] pulses`, `#[var] data_mat`, `#[export]` knobs defaulting to the
+   shipped constants, a `SourceRig`, and a `_ready` that **refuses to build
+   uninjected** (loudly — no silent nulls).
+3. `#[godot_dyn] impl SoundSource for …`. Build limbs with `rig.limb(...)`
+   so the standing image reaches them; emit with `source::sound(...)`.
+4. Pick object ids from the source band and add them to the budget table in
+   `oid_palette.rs` (see [Level and Objects](Mechanics-Level-and-Objects)).
+5. Add `mod <thing>;` to `nodes/mod.rs`. **That is the only shared file you
+   touch** — the level, the shaders and the composition root need nothing.
+6. Test the two things that make it different from the others, in the waves
+   it emits — not in its knobs. `game/tests/radio_test.gd` is the model.
+
+## 9. Traps
+
+- **A silent source must not ask the pool for a wave.** The pool refuses a
+  zero-radius wave, and asking every cadence would be a steady drip of
+  refusals in the log. `source::sound` gates on `volume.audible()`.
+- **`_ready` order.** The level injects *before* it enters the tree, because
+  children run `_ready` first and a source refuses to build uninjected. If
+  you construct a source by hand in a test, set `pulses` and `data_mat`
+  before `add_child`. Injecting a level that is already in the tree is
+  refused loudly: by then derivation has pushed an empty wall table and
+  coloured every id without the sources' anchors, and nothing later repairs
+  either.
+- **A source that MOVES must report `sweep_margin`.** The level takes a
+  source's object-id anchor from the box its meshes fill at derivation time
+  — one frame of a sweep. Without the margin, a prop just outside that still
+  silhouette is never banned from the ids the moving part melts into, and
+  the map's seam test (reading the same pose) reports green.
+- **`tick_sources` clones its handles** before iterating, because the muffle
+  reads the level's wall table while the sources are being driven and the
+  two must not borrow the level at once.
+- Kind 3 is shared by every source. Per-source wall transmission would need
+  a new kind digit and a per-kind table in both shaders; it was considered
+  and deliberately not taken.

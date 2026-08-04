@@ -1,8 +1,33 @@
 # Unseeing — Engineering Wiki
 
-Research and decision records for the platform/infrastructure side of the project.
-The game itself lives in the repo: one Godot 4.7 project (`game/`) plus one Rust
+Reference documentation and decision records for the project. The game
+itself lives in the repo: one Godot 4.7 project (`game/`) plus one Rust
 GDExtension wave core (`rust/`), exported to Windows, macOS, and web.
+
+## Mechanics — how the game actually works
+
+Written to be read **instead of** re-deriving the system from the source.
+Start with the overview; it links onward and tells you which page answers
+what. Every page names the file that is the source of truth for each claim.
+
+- **[Mechanics Overview](Mechanics-Overview)** — the one idea, the two
+  layers, the file map, the frame end to end, and the five laws that break
+  everything if violated. *Read this first.*
+- **[Mechanics — Rendering](Mechanics-Rendering)** — the two passes, the
+  R/G/B channel protocol, the outline maths (silhouette Laplacian vs
+  object-id crease), the always-on-top acoustic image, the mood layer.
+- **[Mechanics — Waves](Mechanics-Waves)** — the 64-slot pulse pool, pulse
+  kinds and their privileges, reflections and echo scheduling, and the
+  analytic wall occlusion shared by Rust and GLSL.
+- **[Mechanics — Sound Sources](Mechanics-Sound-Sources)** — the source
+  abstraction (a Rust trait, not a base class, and why), the volume law,
+  the fan and the radio, and how to add a third.
+- **[Mechanics — Level and Objects](Mechanics-Level-and-Objects)** — the
+  four solid shapes, what the level derives from an authored scene, **the
+  object-id budget**, the shipped map, and the authoring recipe.
+- **[Engineering — Build, Test, Deploy](Engineering-Build-Test-Deploy)** —
+  the two toolchains and why, the gate, how to read a failure, vendoring,
+  the binary policy, and the deploy traps that have each cost a real deploy.
 
 ## Research reports
 
@@ -20,10 +45,13 @@ GDExtension wave core (`rust/`), exported to Windows, macOS, and web.
 
 ## Method
 
-Each report is the product of multi-source research: parallel sweeps across
-official documentation, issue trackers, release registries, and field reports,
-with every load-bearing claim independently fact-checked against primary
-sources (registry APIs, release asset lists, vendor documentation) before it
-was allowed into the verdict. Claims that failed verification are either
-dropped or explicitly marked. Findings are time-stamped — toolchain facts in
-this ecosystem can change within weeks.
+The mechanics pages are written from the shipped code and are kept current
+with it; where a constant is quoted, the file that owns it is named beside
+it, and that file wins if the two ever disagree.
+
+Each research report is the product of multi-source research: parallel
+sweeps across official documentation, issue trackers, release registries,
+and field reports, with every load-bearing claim independently fact-checked
+against primary sources before it was allowed into the verdict. Claims that
+failed verification are either dropped or explicitly marked. Findings are
+time-stamped — toolchain facts in this ecosystem can change within weeks.
