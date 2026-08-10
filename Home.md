@@ -50,6 +50,12 @@ what. Every page names the file that is the source of truth for each claim.
   what a Steam release technically requires and where the project stands.
   Verdict: the stack is sufficient; remaining gaps are desktop-UX polish.
   *(2026-08-03)*
+- **[Research Editor Authoring](Research-Editor-Authoring)** — can a
+  non-programmer author levels in the Godot editor without touching code?
+  Verdict: yes, and the hard half is already built; the obstacles are binary
+  delivery, edit-time invisibility and the census-pinned test gate — plus one
+  silent bug that makes room prefabs impossible today (a wall snaps in LOCAL
+  space but occludes in GLOBAL). *(2026-08-10)*
 
 ## Method
 

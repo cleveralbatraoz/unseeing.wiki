@@ -215,3 +215,38 @@ root, so these hold however it is edited:
    than five ids can colour — spread it or widen `WORLD_OIDS`.
 
 Nothing else. No materials, no ids, no tables: the level derives all of it.
+
+### What the recipe does not yet survive (measured 2026-08-10)
+
+The derivation is sound; the *editor* half of the contract has holes. Full
+evidence and the staged fix in
+**[Research — Editor Authoring](Research-Editor-Authoring)**; the four that
+change how you author today:
+
+- **A wall under a rotated or scaled ancestor silently lies.** `snap_to_axis`
+  (`nodes/wall.rs:105-118`) reads and writes the **local** basis, while
+  `segment()` (`wall.rs:96-98`) reads the **global** position and
+  `level_plan::wall_segment` synthesises the run from the local-derived
+  quadrant. A room prefab turned a quarter turn draws a Z-run and occludes an
+  X-run — perpendicular, with **no warning**, and `map_test.gd` stays green
+  because the axis assertion checks a synthesised segment. **Keep every
+  `WaveWall` at level root, unrotated and unscaled, until this is fixed.**
+  Props, columns and wedges compose parent transforms correctly and *are* safe
+  to nest.
+- **Sound sources and the cat are invisible at edit time.** `SoundFan`,
+  `SoundRadio` and `WaveCat` are not `#[class(tool)]`, so they are Godot
+  placeholders with `children=0` — placement is blind. (gdext 0.6 will make
+  every non-`tool` class a placeholder, so this migration is coming anyway.)
+- **The ceiling is drawn in the editor.** `build_slabs()` runs *before* the
+  `is_editor_hint()` early return (`nodes/level.rs:119-123`), so a 28 × 28 m
+  opaque lid covers the map, and being unowned it has no Scene-dock row and no
+  eye icon.
+- **The suite pins the census, not just the laws.** Adding one crate fails
+  three assertions; adding a room fails five; a third source placed *first* in
+  scene order crashes three tests on `sources()[0] as SoundFan`. Meanwhile the
+  boot gate (`ci/pipeline.sh:109`) does **not** match `ERROR: WaveLevel`, so
+  starved ids, a missing spawn and walls over `MAXW` all pass with exit 0.
+
+Two ceilings worth knowing before planning a map: `MAXW = 32` wall slots with
+19 spent (**a doorway costs a segment**), and `DIST_PACK_RANGE = 40.0` against
+a current diagonal of ≈38.0.
