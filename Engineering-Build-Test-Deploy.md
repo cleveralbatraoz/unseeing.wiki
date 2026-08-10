@@ -109,7 +109,7 @@ or read the shared surface by name (`source.get("data_mat")`).
   [Debugging and Observability §1](Engineering-Debugging-and-Observability)
   for exactly what it does not cover, and why no gate here asserts that the
   shaders are *correct*.
-- **Debug observability** (`observer_test.gd`, 20 cases; the `explain_ray`
+- **Debug observability** (`observer_test.gd`, 29 cases; the `explain_ray`
   pin in `data_skins_test.gd`) — the `WaveObserver` state layer, driven
   headless. Snapshot and Explain need no GPU, which is why they are in the
   gate at all; the pixel digest is not built.
@@ -118,7 +118,8 @@ or read the shared surface by name (`source.get("data_mat")`).
   real web export. This is the **only** place every shader in the game
   actually compiles and executes (SwiftShader, via
   `--enable-unsafe-swiftshader`), but all it asserts is that the loader
-  overlay went away and that more than 40 pixels are brighter than 24. It
+  overlay went away and that at least 40 pixels are brighter than 24 (the
+  probe fails on `lit < 40`, so exactly 40 passes). It
   catches "wasm builds fine, renders nothing"; it says nothing about whether
   what rendered is right.
 - **Visual** — movie-maker frame rendering (`godot --write-movie`, under

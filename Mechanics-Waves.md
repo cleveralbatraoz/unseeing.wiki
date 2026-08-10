@@ -72,8 +72,12 @@ because they still compare the f64 shadow.
 | 3 | **world source** (fan, radio) | 2.0 s | 0.8 | 0.50 | **yes, muffled** |
 
 A slot lives `max_radius / speed` (the ring time) **plus** its kind's fade
-tail. Shorter tails on the recurring kinds keep `live_count` — the shaders'
-per-pixel loop bound — small.
+tail. Shorter tails on the recurring kinds keep `PulsePool::live_count` — the
+shaders' per-pixel loop bound — small. That bound is *highest live slot + 1*
+and spans holes, so it is not a census of live sounds; the debug snapshot
+publishes it as `slot_scan_limit` under a name that cannot be mistaken for
+one, beside a genuine `live_slots`
+(see [Debugging and Observability §3.1](Engineering-Debugging-and-Observability)).
 
 Kind 3 is a *privilege*, and it is the whole reason a blind hero can
 navigate: a standing source is felt from another room. Everything the hero

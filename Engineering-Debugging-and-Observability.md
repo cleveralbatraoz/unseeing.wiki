@@ -45,8 +45,8 @@ capabilities:
 > wasm export in headless Chrome under SwiftShader
 > (`--enable-unsafe-swiftshader`), so every shader in the game genuinely
 > compiles and runs there. But all it then asserts is that the loader overlay
-> went away and that more than **40 pixels** are brighter than 24
-> (`test/web_probe.py`). That catches a shader which fails to compile, or a
+> went away and that **at least 40 pixels** are brighter than 24
+> (`test/web_probe.py` fails on `lit < 40`, so exactly 40 passes). That catches a shader which fails to compile, or a
 > canvas that stays black. It catches nothing finer. A shader-only edit that
 > leaves `sight.rs` untouched can make the picture badly wrong while every
 > gate stays green.
@@ -65,8 +65,8 @@ capabilities:
 > - the `i >= u_wall_count` loop breaks
 >
 > Concretely: narrow that slab loop to `k < 2` and every wall in the game
-> becomes infinite along Z. `cargo test` stays at 213 green, gdUnit4 stays
-> at 158 green, the smoke gate still finds a lit canvas, `explain_ray` keeps
+> becomes infinite along Z. `cargo test` stays green, gdUnit4 stays green,
+> the smoke gate still finds a lit canvas, `explain_ray` keeps
 > answering correctly — and the screen is ruined. **If Rust and the screen
 > disagree, this layer will side with Rust and tell you the shader is fine.**
 >
@@ -153,14 +153,29 @@ fetch the arguments.
 |---|---|
 | `now` | the clock you passed in |
 | `flick` | the `u_flick` value the world skin is **actually holding**, read back off the material — not recomputed. Omitted when the material cannot answer (see [§5](#5-the-unknown-grammar)) |
-| `live_count` | the shaders' per-pixel loop bound |
+| `slot_scan_limit` | the shaders' per-pixel loop bound — **a high-water mark, never a census** (below) |
+| `live_slots` | how many slots actually report `"Live"` |
 | `slots` | 64 entries, always — one per pool slot |
 | `next_eviction` | `{slot, rule, victim_kind}`: which slot the next emit would claim |
+| `echoes` | every reflection scheduled and not yet fired, in the drain's own order (below) |
 | `sources` | one entry per sound source (below) |
 | `wall_rects` | `PackedVector4Array` of the occluder table |
 | `wall_truncated` | `true` once the table has reached `MAXW = 32` (`rust/src/sight.rs`), because walls may then have been dropped |
-| `camera` | `{position, forward}` — `forward` is the negated third basis column, since a Godot camera looks down its own −Z |
+| `camera` | `{position, forward, fov}` — `forward` is the negated third basis column, since a Godot camera looks down its own −Z; `fov` is the vertical angle in degrees, without which a reader cannot work out what should be on screen |
+| `spawn` | `{position, yaw}` — where the hero woke, lifted to capsule height. The one landmark every other world coordinate is read against, and the only place it is published |
 | `unknown` | the names of every field that could not be observed |
+
+> ### `slot_scan_limit` is a BOUND, not a count
+>
+> It is `PulsePool::live_count` — *highest live slot + 1* — and it **spans
+> holes**: a dead slot 0 under a live slot 1 scans to 2. The shaders need
+> exactly this to break their per-pixel loop. The shipped pool wraps
+> continuously, so once slot 63 has been claimed it sits at **64 for that
+> slot's whole lifetime** while perhaps twenty slots are live. A reader who
+> took it for a census would diagnose a saturated pool and chase eviction
+> pressure that is not there. **`live_slots` is the count**, derived from the
+> same `slots` array beside it, so the two always agree with the per-slot
+> `state` a reader sees.
 
 Each **slot** carries `index`, `state`, `kind`, `origin`, `birth`, `max_r`,
 `speed`, `gain`, `beam`, `cos_half`, `ring_radius`, `age`, `remaining`,
@@ -176,9 +191,26 @@ holds for the eviction `rule`: `"Expired"`, `"OldestRecurring"`,
 compares false against everything — the slot would report neither live nor
 expired.
 
-Each **source** carries `name`, `position`, `volume`, `reach`,
-`walls_to_eye`, `source_floor`, `slot_pressure`. The split between the last
-two is deliberate and worth understanding:
+Each **echo** carries `at_t`, `pos`, `gain` and `fires_in`. An echo is an
+APPOINTMENT — booked the instant the reflection fan finds a surface, fired
+when the primary wavefront reaches it — so "the echo fired a frame late" and
+"the echo was never scheduled" are different bugs that look identical in a
+single frame of pixels. `fires_in` goes **negative** once the moment has
+passed while the drain has not run, deliberately: clamping at zero would hide
+how late a late echo is.
+
+Each **source** carries `name`, `position`, `volume`, `reach`, `cadence`,
+`next_emit`, `walls_to_eye`, `source_floor`, `slot_pressure`. `cadence` is the
+interval the gate books by, read live off the designer's knob; `next_emit` is
+the appointment it is holding, on the same simulated clock. A gate that
+**cannot** fire — a non-positive or non-finite interval, or a source that
+never built — reports no `next_emit` at all rather than the stale date it is
+sitting on (see [§5](#5-the-unknown-grammar)). Between them they answer "the
+fan has gone quiet", which otherwise could only be answered by waiting to see
+whether it stayed quiet.
+
+The split between `walls_to_eye` and `source_floor` is deliberate and worth
+understanding:
 
 - `walls_to_eye` is a **question**, asked here against the same `sight`
   oracle the shaders transliterate.
@@ -208,9 +240,17 @@ them mutates anything — see [§7](#7-observation-never-mutates).
 do to one sight line. Returns `from`, `to`, `wall_top` (`level_plan::WALL_H`
 = 3.0), `camera_crossings`, `source_crossings`, `hum_transmission`,
 `source_transmission`, and a `walls` array of per-wall verdicts
-(`index`, `name`, `rect`, `crossed`, `contains_origin`). The name comes from
-the level's own census, so a wall answers by the name it has in
-`game/scenes/level_01.tscn`.
+(`index`, `name`, `rect`, `crossed`, `contains_origin`). A wall answers by
+the name it has in `game/scenes/level_01.tscn`.
+
+The names are read off the wall handles the level kept **when it derived the
+table**, not off a fresh walk of the scene. `names[i]` claims to name
+`wall_rects[i]`, and the table is derived once, at `_ready` — so a walk that
+found the tree rearranged since would slide every name one slot off its rect
+and blame an innocent wall. (It also cost an O(scene nodes) walk with a
+dynamic-cast probe per node, per sight line.) The handles are live: a renamed
+wall reports its new name, and a wall freed since derivation keeps its slot
+under a `<freed wall N>` placeholder rather than shifting everyone after it.
 
 The two crossing counts differ **only** on the birth wall — the camera
 occluder counts every wall, the source occluder skips the one that contains
@@ -225,11 +265,30 @@ using this for a shader bug.**
 
 **`explain_oids() -> Dictionary`** — the touch graph over every painted box
 in the level, and whether the flat object ids actually draw the seams.
-Returns `names`, `pairs` (`a`, `b`, `name_a`, `name_b`, `oid_a`, `oid_b`,
-`delta`, `draws`), `violations` (indices into `pairs`), and `min_sep`
-(`oid_palette::MIN_SEP` = 0.08). A pair with `draws == false` is two
-touching objects that melt into one silhouette — the failure mode
-[Level and Objects](Mechanics-Level-and-Objects) exists to prevent.
+Returns `names` and `oids` (parallel and complete — every censused box
+reports its id whether it touches anything or not), `pairs` (`a`, `b`,
+`name_a`, `name_b`, `oid_a`, `oid_b`, `delta`, `draws`), `violations`
+(indices into `pairs`), and `min_sep` (`oid_palette::MIN_SEP` = 0.08). A pair
+with `draws == false` is two touching objects that melt into one silhouette —
+the failure mode [Level and Objects](Mechanics-Level-and-Objects) exists to
+prevent.
+
+**The census measures what `WaveLevel::assign_oids` measured**, which is the
+only way the check can be as strong as the law it explains
+(`rust/src/nodes/level.rs`):
+
+- the painted solids, and the two slabs everything stands on;
+- each sound source under its **swept** box — grown by `sweep_margin`,
+  exactly as the colouring grows it, so a crate the fan's guard ring reaches
+  on half of every cycle is a pair rather than a clean bill of health. One
+  entry per id a source paints its limbs with, all sharing that box;
+- the level's **creatures**: `WaveCat` carries a hardcoded id in the 0.7+
+  band precisely so it cannot melt into the wall it walks past, and its id is
+  read back off the limb the shader draws from.
+
+**`HeroBody` is not in the census and cannot be**: it is a child of the
+composition root, not of the level, so the level's own walk never sees it.
+The other occupant of the creature band is therefore outside this report.
 
 This is the observable that answers "why did that seam disappear" without a
 single pixel, and `test_the_shipped_level_has_no_object_id_violations`
@@ -277,7 +336,7 @@ The shipped reasons (`rust/src/nodes/observer.rs`, and
 |---|---|
 | `observer was never injected a level` | `inject` was never called, or called with `null` |
 | `the injected level has been freed` | a scene reload. A freed node leaves its handle *looking* valid |
-| `observer was never injected a camera — …` | snapshot only; the eye-free explainers keep working |
+| `observer was never injected a camera — walls_to_eye and the camera group are measured from the eye` | snapshot only; the eye-free explainers keep working |
 | `the injected camera has been freed` | as above |
 | `the injected level carries no readable wave pool` | neither a `WaveCore` nor a shim with a `core()` accessor |
 | `the observer stands in no physics world — …` | reflection only; the observer is outside a tree |
@@ -288,10 +347,18 @@ The shipped reasons (`rust/src/nodes/observer.rs`, and
 Two of these are worth dwelling on.
 
 **The camera is not optional equipment for a snapshot.** How many walls
-stand between the hero and a source, and how muffled that source's standing
-image is, are measured *from the eye*. Without one the observer would have to
+stand between the hero and a source, and where the eye itself stands and
+looks, are measured *from the eye*. Without one the observer would have to
 invent an eye at the origin — and a plausible wrong number is the most
 dangerous answer of all. This is the one rule, not an exception to it.
+
+`source_floor` is **not** one of those quantities, and the reason string does
+not claim it is: the standing image is read straight back off the source's own
+limbs and would be reportable with no camera in the scene at all. It is
+refused along with everything else purely because a snapshot is
+all-or-nothing by design. A refusal that misnames its own cause sends a reader
+hunting the wrong system, which is the same failure this layer exists to
+prevent, one level up.
 
 **A freed level was worse than a crash.** Reading through a dangling handle
 did not panic: it returned a full, well-formed dictionary of data from freed
@@ -322,6 +389,7 @@ Today's two members:
 |---|---|
 | `flick` | the world skin's material could not answer `u_flick` — an unbound skin, or a level no frame has ever run over |
 | `sources[N].source_floor` | source `N`'s limbs have never been pushed a `u_source_floor`, because no frame has driven `tick_sources` yet |
+| `sources[N].next_emit` | source `N`'s cadence gate is holding no appointment it can keep — a non-positive or non-finite interval, or a source that never built. The stale date it is sitting on would read as a real one |
 
 Internally the marker is `f64::NAN` — the one value the uniform can never
 legitimately hold — and the boundary converts it to an absent key plus an
@@ -528,6 +596,26 @@ exist.** No file, no stub, no partial implementation. Specifically absent:
 - **expected-but-unseen** reporting: an object id present in the level but
   absent from the frame
 
+### Deliberately not in the snapshot: `breath`
+
+The spec's `view` group listed `breath` beside `now` and `flick`. It is not
+carried, and that is a decision rather than an oversight — recorded here
+because this layer's whole contract is that absence is NAMED.
+
+`u_breath` (`game/scripts/main.gd`) is pushed to the hearing-pass material
+alone, which the observer is not injected with, and it is a pure function of
+`now` that scales the mood vignette. It moves no wave, no geometry, no
+occlusion and no timing, so no bug this layer exists to diagnose can be caused
+by it or hidden behind it. `flick` **is** carried by contrast, because it
+gates reveal intensity and can drop to zero for a frame — a real "everything
+went dark" bug. Carrying `breath` would mean injecting a third material into
+the observer to report a number a reader can compute from `now`.
+
+The spec's `level.oid per solid` is likewise not in the snapshot: it lives in
+`explain_oids()`, whose `names` and `oids` arrays carry the whole census. It
+is a table no frame changes, and a second copy per snapshot would only invite
+the two to disagree.
+
 **What is NOT absent, and must not be rebuilt.** The repository already
 reads pixels back, and the next session should extend that rather than
 start over:
@@ -557,6 +645,8 @@ Everything on this page that will mislead you if you do not know it.
 | **32 explanations remembered** | [§6](#6-the-physics-context-split) | a burst-firing client silently loses answers, and the refusal cannot say which of three causes fired. |
 | **Retired cargo fixtures** | `rust/src/sight.rs`, `rust/src/observe/ray.rs`, `rust/src/level_plan.rs` | `retired_map_rects()` / `retired_map_walls()` are a **retired 20 × 20 / 10-wall map**. The shipped scene is 28 × 28 with 19 walls (`game/scenes/level_01.tscn`). They were renamed from `shipped_rects()` precisely because the old name produced a false chain-of-custody claim: the counts agree only by coincidence, because two walls are byte-identical between the maps and the other nine real walls fall outside every test segment's bounding box. **Anyone reasoning about occlusion from those fixtures is reasoning about a map that no longer exists.** The map-truth test is `test_explain_ray_matches_the_pinned_crossing_counts` in `game/tests/data_skins_test.gd`, which runs against the real scene. |
 | **Paused-tree space queries** | [§2](#2-the-one-node) | `ProcessMode::ALWAYS` relies on Godot servicing space queries while paused. Verified on 4.7.1 headless; one test guards it. |
+| **The hero's body is outside `explain_oids`** | [§3.3](#33-explain) | `HeroBody` hangs off the composition root, not the level, so the level's census cannot see it. It is the other occupant of the 0.7+ creature band, and no seam involving it is checkable from this layer. |
+| **`slot_scan_limit` is not a count** | [§3.1](#31-snapshot) | it spans dead slots under live ones and pins at 64 for a whole slot lifetime on the wrapping pool. Read `live_slots` for a census. |
 | **No digest** | [§10](#10-what-is-not-built) | three of four question classes are covered. "Does it look right" is not. |
 | **gdUnit4 output cannot be trusted** | [Build, Test, Deploy §2](Engineering-Build-Test-Deploy) | the runner exits 0 on a suite that fails to *parse*, and prints a green `PASSED` on a Statistics line carrying failures. Read the exit code and the case count, nothing else. |
 
@@ -571,11 +661,14 @@ the contract instead. A kind-0 tap at the origin with `max_r 6.0`,
 [Waves §2](Mechanics-Waves), not from the code under test.
 
 - **`cargo test`** — the pure modules under `rust/src/observe/`, no Godot.
-- **`game/tests/observer_test.gd`** — 20 cases driving the real node: the
-  refusals, the freed-handle paths, the `unknown` array, the shipped level's
-  object ids, the wall between spawn and fan, the composition root's
-  injection, non-mutation, the pending/collect lifecycle, the total ray
-  ledger, and the frozen world.
+- **`game/tests/observer_test.gd`** — 29 cases driving the real node: the
+  refusals (including the *wording* of the no-camera one), the freed-handle
+  paths, the `unknown` array, the scan-bound-versus-census split, the echo
+  book and its countdown, the shipped level's object ids — swept source boxes,
+  creatures, and an id per censused box — the wall between spawn and fan and
+  the pinning of wall names to their table, the sources' clockwork, the spawn,
+  the composition root's injection, non-mutation, the pending/collect
+  lifecycle, the total ray ledger, and the frozen world.
 - **`game/tests/data_skins_test.gd`** — the oracle contract, pinning
   `explain_ray` against crossing counts taken from the real scene. Watched
   failing for the right reason: widening the occluder shrink broke it before
