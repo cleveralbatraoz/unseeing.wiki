@@ -28,6 +28,10 @@ what. Every page names the file that is the source of truth for each claim.
 - **[Engineering — Build, Test, Deploy](Engineering-Build-Test-Deploy)** —
   the two toolchains and why, the gate, how to read a failure, vendoring,
   the binary policy, and the deploy traps that have each cost a real deploy.
+- **[Engineering — Debugging and Observability](Engineering-Debugging-and-Observability)**
+  — `WaveObserver` and the four verbs: how to ask the engine what it is
+  doing instead of taking a picture of it, the refusal contract, and the one
+  question the layer cannot answer. *(2026-08-10)*
 - **[Engineering — Development Method](Engineering-Development-Method)** —
   how work is conducted rather than how the game works: the superpowers
   skill plugin, the brainstorm → plan → execute → finish spine, the four

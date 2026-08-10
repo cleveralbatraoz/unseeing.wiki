@@ -57,6 +57,24 @@ Useful env knobs: `SKIP_EXPORT=1` (checks only — the fast loop),
 `SKIP_SMOKE=1`, `GODOT=`, `PREBUILT_RUST=1`, `DEPLOY_DIR`, `CHECK_URL`.
 
 ### Reading a failure
+
+**Read the exit code and the case count. Nothing else the runner prints is
+trustworthy.** Two holes, both found incidentally in 2026-08 and **neither
+of them fixed**:
+
+1. **A suite that fails to PARSE does not fail the gate.** gdUnit4 reports
+   *"No test cases found"* and exits **0**. On `ci/pipeline.sh`'s
+   `-a tests` run, a suite that stops compiling is silently skipped and the
+   pipeline goes green. Only the case count betrays it — which is a vacuous
+   pass in the project's primary test gate.
+2. **The Statistics line prints a green `PASSED` even when it carries
+   failures.** The word is not conditioned on the numbers beside it.
+
+Together these mean the human-readable output cannot be trusted at all.
+The count to compare against is below, and it is the only tripwire for
+hole 1: **158 cases across 23 suites**. If that number falls, a suite
+stopped parsing — go find it, do not assume a test was deleted.
+
 gdUnit's exit codes are not just pass/fail:
 
 | exit | meaning |
@@ -80,13 +98,22 @@ or read the shared surface by name (`source.get("data_mat")`).
 ## 3. Tests
 
 - **Rust pure modules** — `cargo test`, no Godot runtime. This is where every
-  law is pinned. 139 cases.
+  law is pinned. 213 cases.
 - **gdUnit4 suites** (`game/tests/`) — engine-level: node behaviour, scene
-  invariants, cross-language shader contracts. 22 suites, 121 cases.
+  invariants, cross-language shader contracts. 23 suites, 158 cases.
 - **Shader contracts** — `data_skins_test.gd` and `shader_contract_test.gd`
   read the shader **sources as text** and assert the GLSL matches its Rust
   reference line by line. The sight math lives in three places at once and
-  none of them can see another break.
+  none of them can see another break. **A text pin is only as good as the
+  substrings it names**, and is structurally blind to *inserted* GLSL — see
+  [Debugging and Observability §1](Engineering-Debugging-and-Observability)
+  for exactly what it does not cover and why no gate here can catch a
+  shader-only edit.
+- **Debug observability** (`observer_test.gd`, 20 cases; the `explain_ray`
+  pin in `data_skins_test.gd`) — the `WaveObserver` state layer, driven
+  headless. Snapshot and Explain need no GPU, which is why they are in the
+  gate at all; the pixel digest is not built.
+  See [Debugging and Observability](Engineering-Debugging-and-Observability).
 - **Browser smoke** (`test/`) — headless-Chrome DevTools probes against the
   real web export.
 - **Visual** — movie-maker frame rendering (`godot --write-movie`, under

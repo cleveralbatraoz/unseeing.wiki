@@ -74,6 +74,14 @@ rust/src/
                      engine primitives)
   oid_palette.rs     the object-id BUDGET + the graph colouring that hands
                      ids out so every seam draws
+  observe/           the debug observability layer: the state vector and the
+    mod.rs           "why" re-computations, all pure and engine-free
+    pool.rs          per-slot observation, decoded from the public lanes
+    evict.rs         which slot the next sound would claim, and by which rule
+    ray.rs           explain_ray — per-wall occlusion detail (see the caveat
+                     on Debugging and Observability: it is NOT a shader oracle)
+    oids.rs          explain_oids — touch graph, colouring, seam violations
+    reflect.rs       explain_reflection — the fan, accounted for ray by ray
   nodes/
     mod.rs           the registered classes, and why two are abstractions
     source.rs        trait SoundSource + SourceRig  (the source abstraction)
@@ -87,6 +95,7 @@ rust/src/
     hero.rs          HeroBody (viewmodel: arm, cane, legs)
     player.rs        UnseeingPlayer (movement, cane raycasts, footsteps)
     limbs.rs         shared limb-building helpers for creatures
+    observer.rs      WaveObserver — the debug window, read-only by contract
 
 game/
   scenes/main.tscn       one node: UnseeingMain
@@ -102,7 +111,7 @@ game/
     data_pass.gdshader      the WORLD skin (real depth)
     data_xray.gdshader      the ACOUSTIC IMAGE skin (always-on-top, sources)
     hearing_post.gdshader   the HEARING pass (everything the player sees)
-  tests/                 22 gdUnit4 suites
+  tests/                 23 gdUnit4 suites
 ```
 
 ## 4. The frame, end to end
@@ -159,3 +168,8 @@ the **hearing pass** turns that into outlines and shells.
 - **[Build, Test, Deploy](Engineering-Build-Test-Deploy)** — toolchains,
   pins, the gate, the deploy pipeline, and the traps that have cost real
   time.
+- **[Debugging and Observability](Engineering-Debugging-and-Observability)**
+  — how to ask the engine what it is doing instead of taking a picture of
+  it: `WaveObserver`, the four verbs, the refusal contract, and — read this
+  part before you trust an answer — the one question the layer *cannot*
+  answer, because no gate in this repo executes GLSL.

@@ -36,6 +36,32 @@ Clocks and lifetimes live in `f64`; everything the shader sees narrows to
 expiry therefore compare full-width times while the packed lanes match the
 uniforms bit for bit.
 
+#### The observation split, and its measured bound
+The debug layer
+([Debugging and Observability](Engineering-Debugging-and-Observability))
+reads slot times **back out of the f32 public lanes**, while `PulsePool::emit`
+decided them on the f64 private shadow. The two therefore compare at
+different precisions, and that is deliberate: the lanes are what the shader
+reads, which is precisely the property you want when the renderer and the
+CPU disagree. An observation that reported the f64 shadow would agree with
+the engine and disagree with the picture.
+
+The cost is bounded, and the bound was measured rather than assumed:
+
+- `now` advances **once per frame** in `game/scripts/main.gd`, and every
+  emission within a frame shares that one value. So two distinct births are
+  always separated by a full frame delta — ~16.7 ms at 60 fps.
+- The f32 ulp at time `t` reaches 16.7 ms only at `t ≥ 131072 s`, about
+  **36 hours** of continuous session. Below that, the narrowing can never
+  reorder two births or merge them.
+- The narrower case bites earlier: a slot whose `end` falls within ~1 ms of
+  `now` may be reported Live instead of Expired, or the reverse, **for one
+  frame** — from roughly **3 hours** in.
+
+Neither is reachable in a play session or a test run, and both are
+observation-side only: the engine's own eviction and expiry are unaffected,
+because they still compare the f64 shadow.
+
 ## 2. Pulse kinds
 
 | kind | what | fade tail | reveal peak | shell peak | passes walls? |
@@ -78,7 +104,11 @@ Parts in the wave's shadow receive no rays and stay silent. **Absence of
 echo is information** — it is how the world's shape is communicated.
 
 Physics context: with a space state this must run inside the physics tick.
-`UnseeingPlayer` queues waves for exactly this reason.
+`UnseeingPlayer` queues waves for exactly this reason — and so does
+`WaveObserver`'s reflection explainer, which is why it is a
+request/collect pair rather than a plain call
+([Debugging and Observability §6](Engineering-Debugging-and-Observability)).
+That explainer will tell you, ray by ray, why a surface stayed silent.
 
 ## 4. Occlusion — walls, analytically
 
