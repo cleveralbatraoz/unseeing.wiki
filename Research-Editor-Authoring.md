@@ -10,7 +10,9 @@ deleted.
 
 **Verdict: yes, and the hard half is already built.** The obstacles are the
 edges — binary delivery, edit-time visibility, the test gate — plus **one
-silent correctness bug** (§4, B8) that makes room prefabs impossible today.
+silent correctness bug** (§4, B8) that made room prefabs impossible. That bug,
+and the three authoring traps in §3(iv), were **fixed on 2026-08-10**; each is
+marked in place, with its measurements kept.
 
 ---
 
@@ -176,16 +178,31 @@ first). The demo tap is taken from `source_children.first()`
 
 `WaveProp` is **centred** on its node while `WaveWall`/`WaveColumn`/`WaveWedge`
 **stand** on theirs, so a crate dragged onto the floor plane half-sinks and
-fails `map_test.gd:407` — the single most natural authoring action. Scale is
-the mirror image: a `WaveProp` under `scale=(4,1,2)` draws, collides and colours
-correctly at `2.0×0.5×1.0` while the Inspector still reports `0.5`; `WaveWall`
-discards its own scale and warns. Two halves of one vocabulary, opposite
-behaviour, on the S key.
+fails `map_test.gd:407` — the single most natural authoring action.
 
-A negative `WaveProp.size` desynchronises collider from mesh — `BoxMesh` accepts
-it, `BoxShape3D` rejects it and keeps its default, and the one diagnostic
-**names no node**. `WaveColumn` already does the right thing (`.abs()`,
-`props.rs:198-199`).
+**Three of the defects first recorded here are FIXED** (2026-08-10, see
+[Mechanics — Level and Objects](Mechanics-Level-and-Objects) §1 for how each
+now behaves). They are kept below because the *measurements* still document
+what a designer would otherwise hit:
+
+- **Scale, opposite on the two halves of one vocabulary.** A `WaveProp` under
+  `scale=(4,1,2)` drew, collided and coloured correctly at `2.0×0.5×1.0` while
+  the Inspector still reported `0.5`; `WaveWall` discarded its own scale and
+  warned. Now a prop **folds** the scale into its knob and resets the node to
+  1, warning by name — a column, having one radius against three components,
+  takes the axial part exactly and the larger of X/Z across, and says the
+  ellipse it could not be.
+- **A negative size knob desynchronised collider from mesh** — `BoxMesh`
+  accepts it, `BoxShape3D` rejects it and keeps its default, and the one
+  diagnostic **names no node**. Every knob on all four shapes now folds the
+  sign to its magnitude (`solid::SignFold`) and names the node once,
+  deferring the warning until the node HAS its authored name (a scene load
+  sets properties before adding the node to its parent, when it is still
+  `@StaticBody3D@7`).
+- **A tipped column or wedge sank through the floor** — the "stands on its
+  node" lift was a local half-height, so a barrel at `rotation.z = π/2`
+  reported `boxmin.y = −0.300`. Standing is now read in world space, off the
+  shape's own support, and re-read on every transform change.
 
 ### (v) They cannot run or ship what they made
 
@@ -195,9 +212,20 @@ A second level is a **code change**: `main.gd:23` is
 `const LEVEL_SCENE := preload(…)`, resolved at parse time. Play is a one-way
 door (fullscreen + captured mouse), and there is no "play from here".
 
-## 4. THE BUG: the wall snap is local, the occluder is global
+## 4. THE BUG: the wall snap is local, the occluder is global — FIXED
 
-`WaveWall::snap_to_axis` (`wall.rs:105-118`) reads `get_transform()` and
+**Fixed 2026-08-10.** `snap_to_axis` now derives its quadrant from the GLOBAL
+basis (`level_plan::basis_quadrant`, read off the X column) and writes the
+GLOBAL transform, which annihilates inherited scale with the same stroke;
+`segment()` re-derives the quadrant from the same global transform it takes
+its origin from, so the stored field is gone and the two cannot drift apart
+in time either. The suite that could not exist before is in `level_test.gd`:
+a wall under a rotated `Node3D`, and under a rotated AND 2×-scaled one, with
+`wall_segments()` held against the wall's own drawn mesh AABB in world space.
+**Room prefabs are safe to nest.** The diagnosis below is kept as the record
+of how it was found.
+
+`WaveWall::snap_to_axis` (`wall.rs:105-118`) read `get_transform()` and
 `get_rotation().y` and writes the **local** basis. `WaveWall::segment`
 (`wall.rs:96-98`) reads `get_global_position()`, and
 `level_plan::wall_segment` (`level_plan.rs:103-110`) then *synthesises* an
@@ -222,14 +250,12 @@ axis-aligned segment, so the axis-alignment assertion structurally cannot catch
 it. It fails in the one direction that matters: **sound passes through walls
 you can see, and is blocked by air you cannot.**
 
-This is the single fact that makes room prefabs impossible today. The fix is to
-derive the quadrant from `get_global_rotation().y` and write
-`set_global_transform` — a unit-column global basis annihilates inherited scale
-too. Verified arithmetically on the failing case: global yaw π/2 →
+This was the single fact that made room prefabs impossible. The fix was to
+derive the quadrant from the global basis and write `set_global_transform` — a
+unit-column global basis annihilates inherited scale too. Verified
+arithmetically on the failing case before it was landed: global yaw π/2 →
 `yaw_quadrant = 1` → `wall_segment((4,0,14), 4.0, 1) = (4, 12, 4, 16)`, which
-matches the drawn box. Land it with the test that does not exist: a `WaveWall`
-under a rotated *and* scaled parent, asserting `wall_segments()` matches the
-mesh AABB.
+matches the drawn box.
 
 ## 5. Three invisible content ceilings
 
@@ -266,7 +292,7 @@ editor will strip the engine node types") — measured false, and it is actively
 keeping a designer out of the editor; rewrite step 3, which recommends Ctrl+D
 (the one gesture that doubles engine-built geometry: `original 2 → after add 4`,
 knob then drives only the newest pair) and describes a law that is invisible all
-session; `.abs()` in `WaveProp::set_size`; skip the `lid` slab under
+session; skip the `lid` slab under
 `is_editor_hint()`; make the tool `ready()`s idempotent.
 
 **Stage 1 — install it, open it, see it, be told when you break a law (≈1 week).**
@@ -302,8 +328,8 @@ designer-facing `tools/check_level.sh` **must** pass `--ignoreHeadlessMode` —
 without it gdUnit4 6.2.0 exits 103 having run zero tests, which looks exactly
 like a broken level.
 
-**Stage 3 — build a room, play it, ship it (≈1–2 weeks).** Fix the global-space
-wall snap (§4). Build the prefab library (`scenes/props/*.tscn`, then
+**Stage 3 — build a room, play it, ship it (≈1–2 weeks).** The global-space
+wall snap (§4) is done. Build the prefab library (`scenes/props/*.tscn`, then
 `scenes/rooms/*.tscn`) — zero engine code, but plan for id churn: `oid_palette`
 breaks Welsh–Powell ties **by scene index** (`oid_palette.rs:231`), so
 re-nesting 130 siblings changes every tie-break and may reassign ids map-wide.
@@ -376,10 +402,14 @@ never registered in an export template. Watch `reloadable = true` +
    measured on a side module; the full export never ran.
 4. Whether a zeroed demo tap actually reddens the browser smoke gate.
 5. `test/repo_hygiene.sh` with eight new SVG + `.import` pairs.
-6. `WaveColumn`/`WaveWedge` under **non-uniform** node scale
-   (`CylinderShape3D`/`ConvexPolygonShape3D` untested; all in-audit raycasts
-   returned `none` because bodies were queried in the frame they were added —
-   step a frame first).
+6. ~~`WaveColumn`/`WaveWedge` under **non-uniform** node scale~~ — settled by
+   the 2026-08-10 fix: the scale is folded into the knobs and the node reset
+   to 1, so no prop shape is ever drawn or collided under a scale at all. A
+   wedge takes it exactly; a column takes the axial part exactly and the
+   larger of X/Z across, warning that an elliptic cylinder is not in the
+   vocabulary. (The raycast half stands: in-audit rays returned `none`
+   because bodies were queried in the frame they were added — step a frame
+   first.)
 7. **Cold-machine install cost** — `cargo build --release` measured 1m19s–1m43s
    *warm*; a run with no `~/.cargo`/`~/.rustup` is the number the designer
    actually experiences.

@@ -38,12 +38,62 @@ tabletop, a beam) as standing, so it is centred. A barrel or a ramp that is
 not resting on something is a mistake, so `y = 0` puts them on the floor and
 the common case needs no arithmetic from the designer.
 
+**Standing is a law about the FLOOR, so it is read in world space.** A
+column and a wedge put their **lowest point in WORLD space at the node's own
+y**, under whatever turn their own transform and their ancestors' put on
+them. Upright that is half the height (every shipped column and wedge, byte
+for byte unchanged); laid on its side a barrel rests on its **radius**. The
+lift is a *local* offset, so a "half the height along local +Y" would point
+sideways the moment the node tipped — measured, a default barrel at
+`rotation.z = π/2` sank to `y = −0.300` and a wedge to `−0.600`. The
+arithmetic is pure and cargo-held: `prop_shape::cylinder_lift` /
+`wedge_lift`, built on the *support* of the shape along the basis's second
+ROW (exact under scale and shear, not a bounding-box estimate), inverted
+back through the basis by `standing_lift` — which checks the determinant
+first, because `Basis::inverse` hits a `glam_assert` on a singular matrix.
+The lift is re-read on `NOTIFICATION_TRANSFORM_CHANGED`, not only when a
+knob moves: turning a node in the viewport fires no setter, and the editor
+would otherwise show the shape sinking until the scene was reloaded.
+
+### The size knobs never lie
+One law across all four shapes, so the Inspector reading is the geometry:
+
+- **A negative knob folds to its magnitude** (`solid::SignFold`). A mesh
+  takes a negative extent and draws its mirror; `BoxShape3D` /
+  `CylinderShape3D` **refuse** it and silently keep the size they had — the
+  default 1 m cube on a fresh node — so the drawn shape and the struck shape
+  stop being the same object, and the engine's only diagnostic names no
+  node. `level_plan::wall_box` / `wall_segment` take `.abs()` too: a
+  negative length also swept the centerline backwards.
+- **The node's SCALE is folded into the knob on `_ready`, and the node comes
+  back at 1.** A `WaveProp` of `0.5` under `scale (4, 1, 2)` used to draw,
+  collide and colour as `2.0 × 0.5 × 1.0` while the Inspector reported
+  `0.5`. The box and the wedge take a scale exactly (`fold_box_scale` —
+  three components into three, along the same local axes the geometry is
+  built on). A **column cannot**: one radius against three components, so
+  `fold_column_scale` takes the axial part exactly and the **larger** of X
+  and Z across the cross-section, warning that an elliptic cylinder is not
+  in this vocabulary — outward, so the shape *contains* what was drawn.
+  Magnitudes only: a mirrored axis is a reflection, and no size expresses
+  one. The fold is local scale, `_ready` only (never on a transform change,
+  where it would fight the editor's scale gizmo mid-drag), and it does not
+  fire on the float dust a decomposed rotation leaves behind.
+
+Where a wall **discards** its scale, a prop **absorbs** it — a wall's length
+feeds an occluding centerline and is physics, a prop's extent is free. Both
+leave the S key meaning nothing, and both warn naming the node.
+
 ### The wall is the only special one
 A wall **occludes**, so its geometry is physics. The axis law is enforced in
-`_ready`: any free-hand rotation snaps to the nearest quarter turn, built
-from `level_plan::quadrant_basis`'s exact 0/±1 columns (no trig dust for the
-rasteriser), and the node's scale is discarded — `length` is the one size
-knob. The snap warns when it actually moved something, so the designer
+`_ready`, in **world space**: whatever rotation reaches the node — its own or
+an ancestor's — snaps to the nearest quarter turn, built from
+`level_plan::quadrant_basis`'s exact 0/±1 columns (no trig dust for the
+rasteriser), and written back with `set_global_transform`. A quadrant basis
+has unit columns, so that annihilates inherited scale with the same stroke —
+`length` is the one size knob however deep a prefab nests the wall.
+`segment()` re-derives its quadrant from the same global transform it takes
+the origin from, so the occluder and the drawn box are one placement read
+once. The snap warns when it actually moved something, so the designer
 learns the law instead of fighting ghosts.
 
 A wall's box is its centerline padded by `WALL_T = 0.15` each way, `WALL_H =
@@ -206,7 +256,9 @@ root, so these hold however it is edited:
 1. Drop `WaveWall` nodes; set `length`; rotate freely (it snaps). Leave a
    gap between two segments for a doorway.
 2. Drop `WaveProp` / `WaveColumn` / `WaveWedge` for furniture. Remember the
-   origin law.
+   origin law — and use the size knobs, never the S key: a prop folds a
+   scale into its knob and hands the node back at 1, a wall throws it away.
+   Both say so, naming the node.
 3. Drop a `SoundFan` / `SoundRadio` where the room should hum. The FIRST
    source in scene order is what the dev demo tap aims at.
 4. Drop a `Marker3D` named `SpawnPoint`, on the floor, rotated to face.
@@ -220,19 +272,9 @@ Nothing else. No materials, no ids, no tables: the level derives all of it.
 
 The derivation is sound; the *editor* half of the contract has holes. Full
 evidence and the staged fix in
-**[Research — Editor Authoring](Research-Editor-Authoring)**; the four that
+**[Research — Editor Authoring](Research-Editor-Authoring)**; the three that
 change how you author today:
 
-- **A wall under a rotated or scaled ancestor silently lies.** `snap_to_axis`
-  (`nodes/wall.rs:105-118`) reads and writes the **local** basis, while
-  `segment()` (`wall.rs:96-98`) reads the **global** position and
-  `level_plan::wall_segment` synthesises the run from the local-derived
-  quadrant. A room prefab turned a quarter turn draws a Z-run and occludes an
-  X-run — perpendicular, with **no warning**, and `map_test.gd` stays green
-  because the axis assertion checks a synthesised segment. **Keep every
-  `WaveWall` at level root, unrotated and unscaled, until this is fixed.**
-  Props, columns and wedges compose parent transforms correctly and *are* safe
-  to nest.
 - **Sound sources and the cat are invisible at edit time.** `SoundFan`,
   `SoundRadio` and `WaveCat` are not `#[class(tool)]`, so they are Godot
   placeholders with `children=0` — placement is blind. (gdext 0.6 will make
@@ -250,3 +292,10 @@ change how you author today:
 Two ceilings worth knowing before planning a map: `MAXW = 32` wall slots with
 19 spent (**a doorway costs a segment**), and `DIST_PACK_RANGE = 40.0` against
 a current diagonal of ≈38.0.
+
+**Fixed since that audit** (see §1): a wall in a rotated or scaled prefab now
+snaps and derives its centerline in the same world space, so **room prefabs
+are safe to nest**; a negative size knob folds instead of splitting the mesh
+from the collider; a tipped column or wedge stands on the floor instead of
+sinking through it; and a node scale is folded into the size knob instead of
+being absorbed behind the Inspector's back.
