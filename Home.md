@@ -32,6 +32,11 @@ what. Every page names the file that is the source of truth for each claim.
   — `WaveObserver` and the four verbs: how to ask the engine what it is
   doing instead of taking a picture of it, the refusal contract, and the one
   question the layer cannot answer. *(2026-08-10)*
+- **[Engineering — Debug Tooling Install](Engineering-Debug-Tooling-Install)**
+  — what to install on a workstation to drive that layer interactively
+  (Node, the godot-mcp addon, the plugin toggle), why the addon must stay
+  untracked, and what you lose by skipping all of it: nothing but
+  convenience. *(2026-08-10)*
 - **[Engineering — Development Method](Engineering-Development-Method)** —
   how work is conducted rather than how the game works: the superpowers
   skill plugin, the brainstorm → plan → execute → finish spine, the four
