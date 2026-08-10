@@ -28,6 +28,10 @@ what. Every page names the file that is the source of truth for each claim.
 - **[Engineering — Build, Test, Deploy](Engineering-Build-Test-Deploy)** —
   the two toolchains and why, the gate, how to read a failure, vendoring,
   the binary policy, and the deploy traps that have each cost a real deploy.
+- **[Engineering — Development Method](Engineering-Development-Method)** —
+  how work is conducted rather than how the game works: the superpowers
+  skill plugin, the brainstorm → plan → execute → finish spine, the four
+  conflicts it resolved against the old rules, and the traps. *(2026-08-10)*
 
 ## Research reports
 
