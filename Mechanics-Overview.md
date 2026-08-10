@@ -172,4 +172,4 @@ the **hearing pass** turns that into outlines and shells.
   — how to ask the engine what it is doing instead of taking a picture of
   it: `WaveObserver`, the four verbs, the refusal contract, and — read this
   part before you trust an answer — the one question the layer *cannot*
-  answer, because no gate in this repo executes GLSL.
+  answer, because nothing in this repo asserts that the shaders are correct.

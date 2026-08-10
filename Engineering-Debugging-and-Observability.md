@@ -35,10 +35,21 @@ capabilities:
 > ### ⚠ `explain_ray` does NOT prove the shader is right.
 >
 > It is an oracle for **what Rust believes**, never for **what the screen
-> draws**. `explain_ray` calls `rust/src/sight.rs` and nothing else. **No
-> gate in this repository executes GLSL** — not `cargo test`, not gdUnit4,
-> not the browser smoke suite. A shader-only edit that leaves `sight.rs`
-> untouched can make the picture badly wrong while every gate stays green.
+> draws**. `explain_ray` re-runs `rust/src/sight.rs` (plus the two
+> transmission constants it reads from `rust/src/level_plan.rs`) and touches
+> no GLSL at all.
+>
+> **No gate in this repository asserts that the shaders are CORRECT.**
+> `cargo test` and gdUnit4 never execute GLSL. The browser smoke gate
+> (`test/web_smoke.sh`, run from `ci/pipeline.sh`) *does* — it loads the real
+> wasm export in headless Chrome under SwiftShader
+> (`--enable-unsafe-swiftshader`), so every shader in the game genuinely
+> compiles and runs there. But all it then asserts is that the loader overlay
+> went away and that more than **40 pixels** are brighter than 24
+> (`test/web_probe.py`). That catches a shader which fails to compile, or a
+> canvas that stays black. It catches nothing finer. A shader-only edit that
+> leaves `sight.rs` untouched can make the picture badly wrong while every
+> gate stays green.
 >
 > The sibling pin `test_pool_slab_test_mirrors_the_rust_reference`
 > (`game/tests/data_skins_test.gd`) compares the shader **as text**, via
@@ -55,17 +66,25 @@ capabilities:
 >
 > Concretely: narrow that slab loop to `k < 2` and every wall in the game
 > becomes infinite along Z. `cargo test` stays at 213 green, gdUnit4 stays
-> at 158 green, `explain_ray` keeps answering correctly — and the screen is
-> ruined. **If Rust and the screen disagree, this layer will side with
-> Rust and tell you the shader is fine.**
+> at 158 green, the smoke gate still finds a lit canvas, `explain_ray` keeps
+> answering correctly — and the screen is ruined. **If Rust and the screen
+> disagree, this layer will side with Rust and tell you the shader is fine.**
 >
 > Closing this needs one of two things, neither of which exists yet: a
 > **rendered probe** that compares `explain_ray`'s prediction against actual
-> pixels for the same camera ray (extend the windowed-probe pattern in
-> `game/tests/probe/occlusion_probe.gd`), or a **checksum pin** on the
-> include's normalized source, so *any* edit — inserted, deleted or
-> reordered — forces a deliberate re-pin instead of a silent pass. The
-> rendered probe is the pixel layer, which is Plan 2.
+> pixels for the same camera ray, or a **checksum pin** on the include's
+> normalized source, so *any* edit — inserted, deleted or reordered — forces
+> a deliberate re-pin instead of a silent pass.
+>
+> Note what is *already* there for the first option:
+> `game/tests/probe/occlusion_probe.gd` reads the framebuffer back
+> (`get_viewport().get_texture().get_image()`), projects world points to
+> pixels with `unproject_position`, and samples brightness; and
+> `tools/probe_visibility.sh` boots it windowed at a fixed size through
+> `game/override.cfg` as a warm-boot pair whose two verdicts must agree.
+> **The harness exists — the comparison against `explain_ray` does not.**
+> Extend that probe; do not rebuild it. The full structured version is the
+> pixel layer, which is Plan 2 ([§10](#10-what-is-not-built)).
 
 Everything else on this page is trustworthy in the way the tests below pin
 it. This one is not, and no passing gate will tell you so.
@@ -115,7 +134,7 @@ version changes it. If that test ever starts failing, this is why.
 | verb | entry point | status |
 |---|---|---|
 | **Snapshot** | `snapshot(now) -> Dictionary` | shipped |
-| **Diff** | *no code, by design* — the caller samples two snapshots and compares | shipped as a method, not a function |
+| **Diff** | *none* — the caller samples two snapshots and compares them | **no code, by design** |
 | **Explain** | `explain_ray`, `explain_oids`, `explain_eviction`, `request_explain_reflection` + `take_explanation` | shipped |
 | **Digest** | `observe::digest::reduce(...)` | **NOT BUILT** — Plan 2 |
 
@@ -227,10 +246,16 @@ angle fan, accounted for. See [§6](#6-the-physics-context-split).
 ### 3.4 Digest — not built
 
 `observe::digest::reduce(pixels, width, height, oid_table, grid)` does not
-exist. Nothing in the repository reads a framebuffer back. If you are
-looking for lit fraction, per-oid pixel counts, silhouette-versus-crease run
-counts, or melted-pair detection *from actual pixels*, it is Plan 2 and
-nobody has built it. See [§10](#10-what-is-not-built).
+exist. If you are looking for lit fraction, per-oid pixel counts,
+silhouette-versus-crease run counts, or melted-pair detection *from actual
+pixels*, it is Plan 2 and nobody has built it.
+
+What does exist, and is not part of this layer, is a **hand-rolled pixel
+probe**: `game/tests/probe/occlusion_probe.gd` reads a viewport back and
+samples a handful of projected points, driven windowed by
+`tools/probe_visibility.sh`. That is a spot check with a human-chosen point
+list, not a structured reduction — but it is the machinery Plan 2 should
+grow from. See [§10](#10-what-is-not-built).
 
 ## 4. The refusal contract
 
@@ -258,6 +283,7 @@ The shipped reasons (`rust/src/nodes/observer.rs`, and
 | `the observer stands in no physics world — …` | reflection only; the observer is outside a tree |
 | `no such explanation request — never issued, already collected, or aged out` | see [§6](#6-the-physics-context-split) |
 | `reflection request refused: speed / max_r / now / at-and-normal …` | a question whose numbers could only ever produce infinities |
+| `the level's painted boxes and their ids do not line up` | `explain_oids` only. **Unreachable by construction** — the census carries exactly one id per box — and refused anyway rather than reported, because a truncated check that found no violations is a vacuous pass. Handle it; do not assume it cannot fire. |
 
 Two of these are worth dwelling on.
 
@@ -367,15 +393,22 @@ rays_struck  = self_surface_drops + merged_into_cells + cells_found
 cells_found  = dropped_past_budget + clusters_kept
 ```
 
+The dictionary carries these sixteen keys, and nothing else:
+
 | key | meaning |
 |---|---|
+| `request_id` | the id you collected with, echoed back so an answer read out of a log identifies itself |
 | `at` / `origin` / `normal` | where the sound is born, and where the rays actually start — `at` lifted by `clustering::RAY_ORIGIN_LIFT` off the surface |
 | `reach` | how far each ray may travel, `min(max_r × 0.8, 6.0)` (`rust/src/clustering.rs`). **The commonest answer to "why did that wall stay silent" is that it stands past this.** |
 | `fan_size` / `rays_cast` | the nominal fan (`ray_fan::RAYS` = 26) and what survived the hemisphere cull |
+| `rays_struck` | rays that hit something within `reach` |
 | `rays_missed` | reached full length, found nothing — silence with no wall behind it |
 | `self_surface_drops` | vetoed as the sound's own birth surface |
 | `merged_into_cells` | lost a 0.9 m cell (`clustering::CLUSTER_CELL`) to a nearer hit |
+| `cells_found` | distinct cells that survived to be ranked, **before** the budget |
+| `budget` | the caller's `max_echoes`, clamped as the engine clamps it (`clustering::echo_budget`: non-positive becomes 0) |
 | `dropped_past_budget` | ranked past `budget` and never scheduled |
+| `clusters_kept` | how many would actually be scheduled — the length of `points` |
 | `points` | what would actually answer: `point`, `dist`, `at_t`, `gain_fraction`, nearest first |
 
 Four different silences, four different bugs, four different fixes — which
@@ -481,20 +514,37 @@ applies to those runs unchanged: two runs, and only an agreeing pair counts.
 Plan 1 shipped the state layer. **Plan 2 — the pixel layer — does not
 exist.** No file, no stub, no partial implementation. Specifically absent:
 
-- `rust/src/observe/digest.rs` and `digest::reduce(...)`
-- any viewport readback (`get_texture().get_image()`) anywhere in the repo
-- the windowed dump scene and its NDJSON capture into `game/reports/`
-- the rendered probe that would close the shader gap in
-  [§1](#1-the-one-rule-and-the-one-thing-this-tool-cannot-do)
-- lit fraction, per-oid pixel counts, silhouette-versus-crease run counts,
-  and melted-pair detection **from pixels** (`explain_oids` detects melted
-  pairs from *geometry and ids*, which is a different and weaker claim)
+- `rust/src/observe/digest.rs` and `digest::reduce(...)` — the **structured
+  reduction** of a pixel buffer to facts
+- the windowed **dump scene** and its NDJSON capture into `game/reports/`,
+  with a decimation interval in the header
+- the **comparison** that would close the shader gap in
+  [§1](#1-the-one-rule-and-the-one-thing-this-tool-cannot-do): a probe
+  asserting rendered pixels against `explain_ray`'s prediction
+- lit fraction, per-oid pixel counts and bounding boxes,
+  silhouette-versus-crease run counts, and melted-pair detection **from
+  pixels** (`explain_oids` detects melted pairs from *geometry and ids*,
+  which is a different and weaker claim)
+- **expected-but-unseen** reporting: an object id present in the level but
+  absent from the frame
+
+**What is NOT absent, and must not be rebuilt.** The repository already
+reads pixels back, and the next session should extend that rather than
+start over:
+
+| exists today | what it gives you |
+|---|---|
+| `game/tests/probe/occlusion_probe.gd` | `get_viewport().get_texture().get_image()`, `unproject_position` from world point to pixel, peak-brightness sampling with a small tolerance so a thin outline is not missed |
+| `tools/probe_visibility.sh` | writes and removes `game/override.cfg` for a fixed windowed size (the *only* way to beat the fullscreen project setting), `UNSEEING_DEMO=1` seeding, `caffeinate` on macOS, and the **warm-boot pair** law — two runs, both verdicts must agree |
+| `test/web_probe.py` | a dependency-free PNG reader and pixel counter over a DevTools screenshot |
+
+What Plan 2 adds on top of those is the **structure**: a reduction keyed by
+the object-id table this layer's snapshot already reports, rather than a
+human-chosen list of points to sample. That keying is why building the
+digest second was the cheaper order rather than merely the safer one.
 
 The design for all of it is frozen in
-`docs/superpowers/specs/2026-08-10-debug-observability-design.md`. The
-digest is keyed by the object-id table this layer's snapshot already
-reports, which is why building it second was the cheaper order rather than
-merely the safer one.
+`docs/superpowers/specs/2026-08-10-debug-observability-design.md`.
 
 ## 11. Known limits, collected
 
@@ -502,7 +552,7 @@ Everything on this page that will mislead you if you do not know it.
 
 | limit | where | consequence |
 |---|---|---|
-| **`explain_ray` cannot see the shader** | [§1](#1-the-one-rule-and-the-one-thing-this-tool-cannot-do) | a GLSL-only edit passes every gate. The single most important line on this page. |
+| **`explain_ray` cannot see the shader** | [§1](#1-the-one-rule-and-the-one-thing-this-tool-cannot-do) | a semantic GLSL-only edit passes every gate. The browser smoke gate *does* execute the shaders under SwiftShader, but only proves the canvas is not black — it catches a shader that fails to compile and nothing finer. The single most important line on this page. |
 | **f32/f64 precision bound** | [Waves](Mechanics-Waves) | slot times derive from the f32 public lanes while `PulsePool::emit` decides on the f64 shadow. Deliberate — the lanes are what the shader reads. Harmless below ~3 h of continuous session. |
 | **32 explanations remembered** | [§6](#6-the-physics-context-split) | a burst-firing client silently loses answers, and the refusal cannot say which of three causes fired. |
 | **Retired cargo fixtures** | `rust/src/sight.rs`, `rust/src/observe/ray.rs`, `rust/src/level_plan.rs` | `retired_map_rects()` / `retired_map_walls()` are a **retired 20 × 20 / 10-wall map**. The shipped scene is 28 × 28 with 19 walls (`game/scenes/level_01.tscn`). They were renamed from `shipped_rects()` precisely because the old name produced a false chain-of-custody claim: the counts agree only by coincidence, because two walls are byte-identical between the maps and the other nine real walls fall outside every test segment's bounding box. **Anyone reasoning about occlusion from those fixtures is reasoning about a map that no longer exists.** The map-truth test is `test_explain_ray_matches_the_pinned_crossing_counts` in `game/tests/data_skins_test.gd`, which runs against the real scene. |

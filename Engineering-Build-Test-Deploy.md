@@ -107,15 +107,20 @@ or read the shared surface by name (`source.get("data_mat")`).
   none of them can see another break. **A text pin is only as good as the
   substrings it names**, and is structurally blind to *inserted* GLSL — see
   [Debugging and Observability §1](Engineering-Debugging-and-Observability)
-  for exactly what it does not cover and why no gate here can catch a
-  shader-only edit.
+  for exactly what it does not cover, and why no gate here asserts that the
+  shaders are *correct*.
 - **Debug observability** (`observer_test.gd`, 20 cases; the `explain_ray`
   pin in `data_skins_test.gd`) — the `WaveObserver` state layer, driven
   headless. Snapshot and Explain need no GPU, which is why they are in the
   gate at all; the pixel digest is not built.
   See [Debugging and Observability](Engineering-Debugging-and-Observability).
 - **Browser smoke** (`test/`) — headless-Chrome DevTools probes against the
-  real web export.
+  real web export. This is the **only** place every shader in the game
+  actually compiles and executes (SwiftShader, via
+  `--enable-unsafe-swiftshader`), but all it asserts is that the loader
+  overlay went away and that more than 40 pixels are brighter than 24. It
+  catches "wasm builds fine, renders nothing"; it says nothing about whether
+  what rendered is right.
 - **Visual** — movie-maker frame rendering (`godot --write-movie`, under
   `caffeinate -dis` on macOS).
 
