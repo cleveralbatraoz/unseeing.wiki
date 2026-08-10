@@ -82,7 +82,7 @@ first pass of this adoption got that wrong once (below).
 
 | conflict | old project rule | resolution |
 |---|---|---|
-| **Autonomy** | research → questions → *full* autonomy through deploy | Bounded at both ends: brainstorming's hard gate (an approved written design before code) at the front, finishing-a-development-branch's menu (merge / PR / keep is the user's call) at the back. Between the gates, unchanged and total. |
+| **Autonomy** | research → questions → *full* autonomy through deploy | Bounded at both ends: brainstorming's hard gate (an approved written design before code) at the front, finishing-a-development-branch's menu (merge / PR / keep is the user's call) at the back. Between the gates, unchanged and total — **except deploying**, which sits *after* the menu and always did: `deploy.sh:16-26` ships `git push production main` and refuses any other branch or a dirty tree, so a core built from a feature branch is never what ships. Merge first, then deploy — in the shared checkout, the second sanctioned action there after the merge. |
 | **Review depth** | "proportional to size" — trivial fixes got a self-review | Mandatory after **every** task and before **every** merge, dispatched to a subagent with the `code-reviewer.md` rubric and a diff *file*. The floor rose; the ceiling stayed — physics and wave work still gets its full multi-agent design and performance review, with redesign if it fails. (The first pass deleted that and had to restore it: a diff rubric asks whether design decisions were sound, which is not the same instrument.) |
 | **Where specs live** | the wiki is the reference | Specs and plans are committed to the repo at `docs/superpowers/specs/` and `docs/superpowers/plans/`. The wiki is not demoted: a spec is a decision frozen at decision time, a wiki page is how the shipped thing behaves today. A task owes both. |
 | **Subagent dispatch** | opt-in, on request | Method, not escalation. Implementers, reviewers and parallel investigators are dispatched as the skills prescribe. |
@@ -203,14 +203,22 @@ Read in full before adoption. Value to *this* project specifically:
 
 ## 7. Known outstanding violation
 
-`test/web_smoke.sh:33` sleeps 3 seconds waiting for Chrome's DevTools port,
-and `test/web_probe.py:29,92` sleep before its probes — inside the deploy
-gate. Under the rule adopted in §4.6 these are defects: a gate that guesses
-at timing either blocks a good deploy or waves a bad one through. The fix is
-to poll `/json/version` under a bound. Recorded as tracked debt in
-`CLAUDE.md`'s TDD section so the gate's contradiction of its own governing
-file is visible rather than forgotten; converting it is its own task and has
-not been started.
+Exactly two lines, both inside the deploy gate:
+
+- `test/web_smoke.sh:33` — `sleep 3` for Chrome's DevTools port, and
+  redundant at that: `web_probe.py:20-30` already polls `/json/list` thirty
+  times for the very target it is waiting on.
+- `test/web_probe.py:92` — `time.sleep(wait_s)`, 22 s by default, before
+  evaluating, with no condition behind it.
+
+Under the rule adopted in §4.6 both are defects: a gate that guesses at
+timing either blocks a good deploy or waves a bad one through. Two other
+sleeps in those files are **not** debt and should not be "fixed": the 1 s
+inside the probe's polling loop is condition-based waiting done correctly,
+and the 1 s in the smoke script's EXIT trap is profile cleanup, not a gate
+wait. Recorded as tracked debt in `CLAUDE.md`'s TDD section so the gate's
+contradiction of its own governing file stays visible; converting it is its
+own task and has not been started.
 
 Two smaller deliberate divergences, recorded so they are not mistaken for
 oversights: `test-driven-development` permits skipping TDD for throwaway
