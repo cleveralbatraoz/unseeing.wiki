@@ -15,9 +15,10 @@ Sources of truth: `rust/src/nodes/observer.rs` (the one registered class),
 `game/scripts/main.gd` (injection), `game/tests/observer_test.gd` and
 `game/tests/data_skins_test.gd` (the pins).
 
-*Current as of the 2026-08-11 audit at `05839f8`. Constants quoted here
-are the shipped values; the file named beside each one wins if they ever
-disagree.*
+*Current as of the reproduction substrate landing (2026-08-11): the hero
+group, the scripted input entry points, and the determinism gate. Constants
+quoted here are the shipped values; the file named beside each one wins if
+they ever disagree.*
 
 ---
 
@@ -163,6 +164,7 @@ fetch the arguments.
 | `wall_truncated` | `true` once the table has reached `MAXW = 32` (`rust/src/sight.rs`), because walls may then have been dropped |
 | `camera` | `{position, forward, fov}` — `forward` is the negated third basis column, since a Godot camera looks down its own −Z; `fov` is the vertical angle in degrees, without which a reader cannot work out what should be on screen |
 | `spawn` | `{position, yaw}` — where the hero woke, lifted to capsule height. The one landmark every other world coordinate is read against, and the only place it is published |
+| `hero` | `{position, velocity, yaw, pitch, last_tap, tap_target, tap_queued, queued_waves}` — the hero bound at the same instant as the pool: body transform and velocity, the eye's pitch, the cane's clocks, the queued-intent flag, and the wave out-tray (each entry keyed `type`/`at`/`max_r`/`speed`/`gain`/`echoes`/`normal`, the same vocabulary as the player's own `queued_waves()`). Injected separately via `inject_hero(player)` (`game/scripts/main.gd`); **absence is named, not refused** — no player, a freed player, or a camera-less player all omit the key and push `"hero"` into `unknown`, deliberately unlike the camera (see [§4](#4-the-refusal-contract)): the hero is additive equipment, the eye is not |
 | `unknown` | the names of every field that could not be observed |
 
 > ### `slot_scan_limit` is a BOUND, not a count
@@ -385,13 +387,14 @@ Zero is a value this game can genuinely be in. A flicker of 0.0 is a mood; a
 zero when it was in fact never pushed would be exactly the vacuous pass the
 layer exists to prevent.
 
-Today's three members:
+Today's four members:
 
 | name in `unknown` | meaning |
 |---|---|
 | `flick` | the world skin's material could not answer `u_flick` — an unbound skin, or a level no frame has ever run over |
 | `sources[N].source_floor` | source `N`'s limbs have never been pushed a `u_source_floor`, because no frame has driven `tick_sources` yet |
 | `sources[N].next_emit` | source `N`'s cadence gate is holding no appointment it can keep — a non-positive or non-finite interval, or a source that never built. The stale date it is sitting on would read as a real one |
+| `hero` | no player was injected, the injected player has been freed, or its camera has not been built — a pitch invented for an eyeless hero would be a guess, so the group is all-or-nothing ([§3.1](#31-snapshot)) |
 
 Internally the marker is `f64::NAN` — the one value the uniform can never
 legitimately hold — and the boundary converts it to an absent key plus an
@@ -557,6 +560,24 @@ from a test, from the remote debugger, or from a scratch script. See
 [Engineering — Debug Tooling Install](Engineering-Debug-Tooling-Install)
 for workstation setup.
 
+**The loop's input leg is first-class and headless now.** Three scripted
+entry points drive the hero's REAL input paths (`rust/src/nodes/player.rs`),
+so a scripted run exercises what a player exercises instead of teleporting
+state around it:
+
+- `player.tap()` — the scripted twin of the left click: sets the same
+  queued-intent flag, so the tap executes next physics tick through the full
+  aimed/rest/swish decision tree and the 0.15 s cooldown. (`queue_wave()`
+  remains a wave *faker* that bypasses the tree — never use it to simulate
+  the player.)
+- `player.look(relative: Vector2)` — one mouse-motion's worth of look, by
+  the exact captured-mouse law (`MOUSE_SENS` scaling, `PITCH_LIMIT` clamp);
+  the capture gate stays at the event handler, which is about cursor
+  ownership, not rotation.
+- movement — `Input.action_press`/`action_release` on the runtime-registered
+  `move_*` actions (call `UnseeingPlayer.ensure_actions()` first in a bare
+  scene; `Input.parse_input_event` alone does NOT propagate headless).
+
 **A screenshot is the last resort**, taken only when a structured
 observation contradicts itself — and, until the pixel layer exists, when the
 question is genuinely about the shader ([§1](#1-the-one-rule-and-the-one-thing-this-tool-cannot-do)).
@@ -575,11 +596,36 @@ diffing two traces compares a frame against a slightly different frame and
 every number drifts a little, which is indistinguishable from a real
 regression.
 
-This matters nowhere in the shipped gate today, because nothing in the state
-layer writes a trace file — a gdUnit4 suite drives the clock by hand and
-compares within one run. It becomes load-bearing the moment the dump scene
-exists. The warm-boot law from [Build, Test, Deploy §8](Engineering-Build-Test-Deploy)
-applies to those runs unchanged: two runs, and only an agreeing pair counts.
+The recipe is now pinned and GATED (2026-08-11, the reproduction
+substrate). `tools/determinism_probe.sh`, run from `ci/pipeline.sh` between
+the unit tests and the export, boots the real main scene twice, headless,
+with `UNSEEING_SEED=1` and `--fixed-fps 60`, runs 240 frames each
+(`now = 4.0` exactly — several source beats, cat paw taps, flicker jitter),
+and demands both boots print the identical md5 of the snapshot JSON
+(`game/tests/probe/determinism_probe.gd`). A missing hash line is a
+failure, never a pass; the probe refuses an unseeded run outright.
+
+The seed is its own switch: `UNSEEING_SEED` (or `?seed` on web) seeds the
+flicker WITHOUT arming the 4-second demo tap that would contaminate the
+pool; `UNSEEING_DEMO`/`?demo` still seed too (`game/scripts/main.gd`,
+`_seed_armed()`).
+
+> ### ⚠ `JSON.stringify`'s full precision does not reach vectors
+>
+> The trap this gate had to dodge, worth knowing anywhere state is
+> serialized: `JSON.stringify(d, "", true, true)` prints a **bare float**
+> at full precision, but a `Vector3`/`Vector4` (and every packed vector
+> array) serializes through its pretty-print — `"(1.0, 2.0, 3.0)"` — so a
+> one-ULP drift in a vector component is invisible to the string while the
+> same drift in a bare float changes it. The probe therefore decomposes
+> every vector into bare-float arrays (`canonicalize()`) before
+> stringifying. Plan 2's capture blob must use the same discipline (its
+> spec's canonical-bytes hash already does).
+
+The warm-boot law from [Build, Test, Deploy §8](Engineering-Build-Test-Deploy)
+applies unchanged: two runs, and only an agreeing pair counts. NDJSON trace
+files remain Plan 3 territory; a gdUnit4 suite still drives the clock by
+hand and compares within one run.
 
 ## 10. What is NOT built
 

@@ -49,7 +49,15 @@ Stages in order:
 5. **import + headless boot check** — greps the log for `SCRIPT ERROR`,
    `SHADER ERROR`, `Parse Error`, `ERROR: Failed to`.
 6. **unit tests** — gdUnit4 headless CLI over `game/tests`.
-7. wasm build → strict web export → precompression → **browser smoke test**
+7. **determinism probe** (`tools/determinism_probe.sh`) — two seeded
+   (`UNSEEING_SEED=1`) headless boots of the real main scene under
+   `--fixed-fps 60`, 240 frames each; both must print the identical md5 of
+   the canonicalized full-precision snapshot JSON
+   (`game/tests/probe/determinism_probe.gd`). A missing hash line is a
+   failure, never a pass. See
+   [Debugging §9](Engineering-Debugging-and-Observability) for what the
+   hash covers and the vector pretty-print trap it had to dodge.
+8. wasm build → strict web export → precompression → **browser smoke test**
    (headless-Chrome DevTools probes, `test/web_smoke.sh`) → atomic deploy →
    **HTTPS byte-verify**.
 
