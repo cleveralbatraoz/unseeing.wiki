@@ -61,6 +61,13 @@ what. Every page names the file that is the source of truth for each claim.
   delivery, edit-time invisibility and the census-pinned test gate — plus one
   silent bug that makes room prefabs impossible today (a wall snaps in LOCAL
   space but occludes in GLOBAL). *(2026-08-10)*
+- **[Research Agent-First Debugging](Research-Agent-First-Debugging)** — how
+  graphics apps, game engines, and agent-testing systems expose
+  machine-readable debugging. Verdict: structured-snapshot-first is the
+  measured industry consensus Unseeing already practices; the field's
+  reproduction hierarchy (action log canonical, snapshots verified by
+  re-simulation) shaped the reproduction-loop and pixel-oracle specs.
+  *(2026-08-11)*
 
 ## Method
 

@@ -15,7 +15,7 @@ Sources of truth: `rust/src/nodes/observer.rs` (the one registered class),
 `game/scripts/main.gd` (injection), `game/tests/observer_test.gd` and
 `game/tests/data_skins_test.gd` (the pins).
 
-*Current as of the state layer landing (2026-08-10). Constants quoted here
+*Current as of the 2026-08-11 audit at `05839f8`. Constants quoted here
 are the shipped values; the file named beside each one wins if they ever
 disagree.*
 
@@ -307,7 +307,9 @@ angle fan, accounted for. See [§6](#6-the-physics-context-split).
 `observe::digest::reduce(pixels, width, height, oid_table, grid)` does not
 exist. If you are looking for lit fraction, per-oid pixel counts,
 silhouette-versus-crease run counts, or melted-pair detection *from actual
-pixels*, it is Plan 2 and nobody has built it.
+pixels*, it is Plan 2 and nobody has built it — and the 2026-08-11
+pixel-oracle spec deliberately defers the digest in favour of the oracle
+comparison alone (see [§10](#10-what-is-not-built)).
 
 What does exist, and is not part of this layer, is a **hand-rolled pixel
 probe**: `game/tests/probe/occlusion_probe.gd` reads a viewport back and
@@ -383,7 +385,7 @@ Zero is a value this game can genuinely be in. A flicker of 0.0 is a mood; a
 zero when it was in fact never pushed would be exactly the vacuous pass the
 layer exists to prevent.
 
-Today's two members:
+Today's three members:
 
 | name in `unknown` | meaning |
 |---|---|
@@ -540,18 +542,20 @@ explain_*(…)    why, when the snapshot is not enough
 screenshot      LAST RESORT ONLY
 ```
 
-**As of this writing the godot-mcp driver is not part of the repository.**
-Nothing installs it, pins it, ignores it, or checks that it stays out of a
-shipped artifact. It works today only because `WaveObserver` is an ordinary
-node any GDScript one-liner can call, which is also why the transport story
-holds without it: the same calls run from a test, from the remote debugger,
-or from a scratch script. Two things must be true before it lands —
-`game/addons/godot_mcp/` must be **gitignored** (`deploy.sh` ships the tree
-by `git archive`, so a committed dev addon rides to the droplet and into the
-wasm export, and `ci/vendor-gdunit4.sh` governs `game/addons/` on the
-assumption that gdUnit4 is its only tenant), and `test/repo_hygiene.sh` must
-enforce that from both directions — nothing tracked under the path, and the
-ignore rule itself still present.
+**The godot-mcp addon itself is untracked by design, and the guards that
+keep it out of a shipped artifact are in place** (commit `750d161`):
+`.gitignore` carries the `game/addons/godot_mcp/` rule (`deploy.sh` ships
+the tree by `git archive`, so a committed dev addon would ride to the
+droplet and into the wasm export, and `ci/vendor-gdunit4.sh` governs
+`game/addons/` on the assumption that gdUnit4 is its only tenant),
+`test/repo_hygiene.sh` enforces it from both directions — nothing tracked
+under the path, and the ignore rule itself still present — and the live
+loop is documented in `docs/superpowers/mcp/godot-mcp-loop.md`. The
+transport story holds even without the addon installed: `WaveObserver` is
+an ordinary node any GDScript one-liner can call, so the same calls run
+from a test, from the remote debugger, or from a scratch script. See
+[Engineering — Debug Tooling Install](Engineering-Debug-Tooling-Install)
+for workstation setup.
 
 **A screenshot is the last resort**, taken only when a structured
 observation contradicts itself — and, until the pixel layer exists, when the
@@ -631,8 +635,24 @@ the object-id table this layer's snapshot already reports, rather than a
 human-chosen list of points to sample. That keying is why building the
 digest second was the cheaper order rather than merely the safer one.
 
-The design for all of it is frozen in
+Plan 2's frozen design has since narrowed:
+`docs/superpowers/specs/2026-08-11-pixel-oracle-gate-design.md` scopes it
+to the oracle comparison only — `observe/oracle.rs` lit-or-dark verdicts
+checked against real framebuffer samples inside the browser smoke gate —
+and deliberately defers the digest. The original full-digest design
+remains recorded in
 `docs/superpowers/specs/2026-08-10-debug-observability-design.md`.
+
+A third program is specced and sequenced **ahead** of the oracle gate: the
+**reproduction loop**
+(`docs/superpowers/specs/2026-08-11-reproduction-loop-design.md`) —
+`capture()` as a restorable blob wider than `snapshot()`, a `WaveRestorer`
+node that injects it back into a fresh boot as one refuse-or-succeed
+transaction, a per-tick action tape with primitives compiled down to it,
+and verification by re-simulation. Until it lands, the snapshot remains
+strictly one-way and no restore surface exists. See
+[Research — Agent-First Debugging](Research-Agent-First-Debugging) for the
+survey behind both designs.
 
 ## 11. Known limits, collected
 
