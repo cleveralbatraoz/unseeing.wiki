@@ -38,7 +38,13 @@ One script, pure POSIX sh, same on a laptop, the droplet, or cloud CI.
 Stages in order:
 
 1. **repository hygiene** (`test/repo_hygiene.sh`) — cheapest gate, no Godot
-   and no network, so a stray export binary fails in milliseconds.
+   and no network, so a stray export binary fails in milliseconds. It also
+   owns the **canonicalize mirror**: `determinism_probe.gd` and
+   `restore_probe.gd` each carry a copy of the vector-decomposing
+   `canonicalize()` walk, and two probes that hash a snapshot differently
+   print two numbers that do not mean the same thing — so the blocks
+   between their `# canonicalize-mirror: BEGIN/END` markers are diffed and
+   any drift fails here, on every invocation, without a Godot runtime.
 2. **vendored gdUnit4 integrity** (`ci/vendor-gdunit4.sh verify`) — the test
    bench is third-party code nothing else in the pipeline would notice
    drifting.
@@ -87,6 +93,11 @@ refused capture, an unreadable blob, a refused restore — and a restore that
 gave up partway through has left the world half-written by design, so
 hashing it would be hashing a world nothing ever lived in.
 
+The blob is a temp file deleted on exit. **`KEEP_BLOB=1` keeps it and
+prints its path instead** (`tools/restore_probe.sh`), which is how a
+divergence caught in CI gets pulled back and post-mortemed rather than
+re-run blind. Default behaviour is unchanged.
+
 Useful env knobs: `SKIP_EXPORT=1` (checks only — the fast loop),
 `SKIP_SMOKE=1`, `GODOT=`, `PREBUILT_RUST=1`, `DEPLOY_DIR`, `CHECK_URL`.
 
@@ -106,7 +117,7 @@ of them fixed**:
 
 Together these mean the human-readable output cannot be trusted at all.
 The count to compare against is below, and it is the only tripwire for
-hole 1: **225 cases across 28 suites** (commit `b293d20`). If that number
+hole 1: **226 cases across 28 suites** (commit `b58c53e`). If that number
 falls, a suite stopped parsing — go find it, do not assume a test was
 deleted.
 
@@ -135,7 +146,7 @@ or read the shared surface by name (`source.get("data_mat")`).
 - **Rust pure modules** — `cargo test`, no Godot runtime. This is where every
   law is pinned. 252 cases.
 - **gdUnit4 suites** (`game/tests/`) — engine-level: node behaviour, scene
-  invariants, cross-language shader contracts. 28 suites, 225 cases.
+  invariants, cross-language shader contracts. 28 suites, 226 cases.
 - **Shader contracts** — `data_skins_test.gd` and `shader_contract_test.gd`
   read the shader **sources as text** and assert the GLSL matches its Rust
   reference line by line. The sight math lives in three places at once and
@@ -150,7 +161,7 @@ or read the shared surface by name (`source.get("data_mat")`).
   gate at all; the pixel digest is not built.
   See [Debugging and Observability](Engineering-Debugging-and-Observability).
 - **Reproduction** (`restore_test.gd`, 18 cases; `restore_transaction_test.gd`,
-  7) — capture's totality and refusals, the JSON round trip and the
+  8) — capture's totality and refusals, the JSON round trip and the
   parser's named rejections, then the restore transaction and its
   post-restore proof. These prove *serialization and writing*; the
   **restore probe** stage above is the only thing that can catch an

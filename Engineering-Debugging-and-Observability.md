@@ -25,8 +25,8 @@ Sources of truth: `rust/src/nodes/observer.rs` (the reader) and
 `game/tests/probe/restore_probe.gd` with `tools/restore_probe.sh` (the
 reproduction gate).
 
-*Current as of the capture/restore landing (2026-08-11, commit `b293d20`):
-252 cargo cases, 225 gdUnit4 cases across 28 suites. Constants quoted here
+*Current as of the capture/restore landing (2026-08-11, commit `b58c53e`):
+252 cargo cases, 226 gdUnit4 cases across 28 suites. Constants quoted here
 are the shipped values; the file named beside each one wins if they ever
 disagree.*
 
@@ -791,9 +791,18 @@ pool; `UNSEEING_DEMO`/`?demo` still seed too (`game/scripts/main.gd`,
 > one-ULP drift in a vector component is invisible to the string while the
 > same drift in a bare float changes it. Both probes therefore decompose
 > every vector into bare-float arrays (`canonicalize()`, owned by
-> `determinism_probe.gd` and copied verbatim into `restore_probe.gd` with a
-> comment naming that origin — change one and change the other) before
-> stringifying.
+> `determinism_probe.gd` and copied verbatim into `restore_probe.gd`)
+> before stringifying.
+>
+> **That duplication is pinned, not trusted.** Two probes that hash a
+> snapshot differently print two numbers that do not mean the same thing,
+> so `test/repo_hygiene.sh` — the pipeline's first and cheapest stage —
+> diffs the two copies between their `# canonicalize-mirror: BEGIN/END`
+> markers and fails on any drift. The markers deliberately bracket the
+> **code only**: the doc comments above each copy are allowed to differ.
+> A gdUnit suite proving the two byte-identical would need a live Godot
+> runtime; this is the POSIX half of that guarantee, and it runs on every
+> invocation.
 >
 > **And a third loss sits under the same stone: Godot's float *reader* is
 > lossy too.** Its writer is not round-trip exact even at `full_precision`
@@ -913,7 +922,7 @@ a JSON number.**
 | datum | how it crosses |
 |---|---|
 | every float — f64 fields and f32 vector lanes alike | decimal **text that Rust wrote and Rust reads**. Rust's `Display` is the shortest decimal that round-trips and its parser is correctly rounded, so the pair is exact for every finite value, both signed zeros, the infinities and NaN — and it stays readable to a human, which a hex bit pattern would not |
-| every 64-bit integer | text: the cat's two PCG words as 16 hex characters, the flicker's stream position as decimal, the state hash as 16 hex characters |
+| every 64-bit integer | text: the cat's two PCG words as **exactly** 16 hex characters (length and hex-digit-ness are checked before parsing, so a hand-edited `"1f"` or `"+1234…"` is refused with the message the reader was always promised), the flicker's stream position as decimal, the state hash as 16 hex characters |
 | small integers — a format version, a pulse kind, a footstep side, an echo budget | plain JSON numbers. They are far inside 2⁵³ and exact there |
 | Godot vector types | **never**. A vector is an array of float text, and a fixed run of vectors an array of those |
 
@@ -984,6 +993,15 @@ is one contract wearing two faces:
 — in the encoder alone it would be hashed but never named; in the
 divergence walk alone it would be named but never hashed, and a restore
 that got it wrong would pass the hash gate.
+
+> ### One field is spelled two ways, on purpose
+>
+> A queued wave's pulse class is `kind` in the struct — so a divergence
+> reads `hero.queued_waves[0].kind` — and `type` on the wire, because
+> `type` is the shipped `#[func]` vocabulary a snapshot's `queued_waves`
+> already speaks and `queue_wave`'s callers already write. Neither was
+> renamed to match the other; a comment sits at each end pointing at the
+> other. Expect the two spellings when you read a refusal beside a blob.
 
 **Three of those four walks are enforced by the compiler, not by a
 comment.** Every helper opens with an exhaustive destructure and there is
@@ -1114,7 +1132,9 @@ var verdict: Dictionary = restorer.restore(blob, capture_env())
 
 It restores whatever pause state it found rather than thawing
 unconditionally — a restore inside the settings overlay's freeze must not
-hand the world back to a menu that thinks it is still stopped.
+hand the world back to a menu that thinks it is still stopped. That is
+pinned by `test_restore_preserves_the_trees_paused_state`, which enters
+already paused and asserts the tree is still paused on the way out.
 
 > ### The stored hash is checked HERE, and its refusal means "restored, then refused"
 >
@@ -1334,12 +1354,13 @@ the contract instead. A kind-0 tap at the origin with `max_r 6.0`,
   clock-versus-env check, the JSON round trip, the negative zero that
   survives it, the env group coming home in `capture_env`'s own shape, and
   the parser's refusals one damaged field at a time.
-- **`game/tests/restore_transaction_test.gd`** — 7 cases on the WRITE side:
+- **`game/tests/restore_transaction_test.gd`** — 8 cases on the WRITE side:
   the exact round trip through a world that moved on, the spurious-beat
   trap, both header refusals, the blob that lies about its own hash, the
-  tampered field named at its dotted path, and the out-trays that lose what
-  the blob never held. Split from the suite above only because a gdUnit4
-  suite has a public-method ceiling and the read side had reached it.
+  tampered field named at its dotted path, the out-trays that lose what the
+  blob never held, and the tree that was already paused staying paused.
+  Split from the suite above only because a gdUnit4 suite has a
+  public-method ceiling and the read side had reached it.
 - **`game/tests/data_skins_test.gd`** — the oracle contract, pinning
   `explain_ray` against crossing counts taken from the real scene. Watched
   failing for the right reason: widening the occluder shrink broke it before
