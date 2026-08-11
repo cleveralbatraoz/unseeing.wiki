@@ -57,9 +57,35 @@ Stages in order:
    failure, never a pass. See
    [Debugging §9](Engineering-Debugging-and-Observability) for what the
    hash covers and the vector pretty-print trap it had to dodge.
-8. wasm build → strict web export → precompression → **browser smoke test**
+8. **restore probe** (`tools/restore_probe.sh`) — the omission detector,
+   run directly after the determinism probe because it rides on it. Two
+   seeded `--fixed-fps 60` boots of the real main scene
+   (`game/tests/probe/restore_probe.gd`): the **capture** leg lives 180
+   frames, writes a capture blob to a temp file, lives 240 more and prints
+   `RESTORE_HASH=`; the **restore** leg boots fresh, applies that blob at
+   frame 1, lives the same 240 and prints its own. The two must match.
+9. wasm build → strict web export → precompression → **browser smoke test**
    (headless-Chrome DevTools probes, `test/web_smoke.sh`) → atomic deploy →
    **HTTPS byte-verify**.
+
+**What a restore-probe failure means, and what it never means.** The gate
+compares two histories, so a mismatch says some state that influences the
+future either did not reach the blob or did not come back out of it — a
+genuine **omission** — or, failing that, a **physics-reproducibility
+finding**: two runs of the same build no longer agree. Both are real bugs
+in this project. Debug it with
+[Debugging §12](Engineering-Debugging-and-Observability), localize the
+field with `first_divergence`, and fix the missing state; **never widen the
+gate.** The unit suites cannot stand in for it — round-trip hashing proves
+serialization and is structurally blind to a field absent from *both*
+sides, which is exactly the class this stage exists to reach.
+
+**A missing hash is a failure, never a pass.** Both legs are read through
+`grep '^RESTORE_HASH='`, and the script fails when either side is empty:
+the probe exits 2 with no hash line on any refusal — an unseeded run, a
+refused capture, an unreadable blob, a refused restore — and a restore that
+gave up partway through has left the world half-written by design, so
+hashing it would be hashing a world nothing ever lived in.
 
 Useful env knobs: `SKIP_EXPORT=1` (checks only — the fast loop),
 `SKIP_SMOKE=1`, `GODOT=`, `PREBUILT_RUST=1`, `DEPLOY_DIR`, `CHECK_URL`.
@@ -80,8 +106,9 @@ of them fixed**:
 
 Together these mean the human-readable output cannot be trusted at all.
 The count to compare against is below, and it is the only tripwire for
-hole 1: **158 cases across 23 suites**. If that number falls, a suite
-stopped parsing — go find it, do not assume a test was deleted.
+hole 1: **225 cases across 28 suites** (commit `b293d20`). If that number
+falls, a suite stopped parsing — go find it, do not assume a test was
+deleted.
 
 gdUnit's exit codes are not just pass/fail:
 
@@ -106,9 +133,9 @@ or read the shared surface by name (`source.get("data_mat")`).
 ## 3. Tests
 
 - **Rust pure modules** — `cargo test`, no Godot runtime. This is where every
-  law is pinned. 213 cases.
+  law is pinned. 252 cases.
 - **gdUnit4 suites** (`game/tests/`) — engine-level: node behaviour, scene
-  invariants, cross-language shader contracts. 23 suites, 158 cases.
+  invariants, cross-language shader contracts. 28 suites, 225 cases.
 - **Shader contracts** — `data_skins_test.gd` and `shader_contract_test.gd`
   read the shader **sources as text** and assert the GLSL matches its Rust
   reference line by line. The sight math lives in three places at once and
@@ -117,11 +144,17 @@ or read the shared surface by name (`source.get("data_mat")`).
   [Debugging and Observability §1](Engineering-Debugging-and-Observability)
   for exactly what it does not cover, and why no gate here asserts that the
   shaders are *correct*.
-- **Debug observability** (`observer_test.gd`, 29 cases; the `explain_ray`
+- **Debug observability** (`observer_test.gd`, 34 cases; the `explain_ray`
   pin in `data_skins_test.gd`) — the `WaveObserver` state layer, driven
   headless. Snapshot and Explain need no GPU, which is why they are in the
   gate at all; the pixel digest is not built.
   See [Debugging and Observability](Engineering-Debugging-and-Observability).
+- **Reproduction** (`restore_test.gd`, 18 cases; `restore_transaction_test.gd`,
+  7) — capture's totality and refusals, the JSON round trip and the
+  parser's named rejections, then the restore transaction and its
+  post-restore proof. These prove *serialization and writing*; the
+  **restore probe** stage above is the only thing that can catch an
+  omission.
 - **Browser smoke** (`test/`) — headless-Chrome DevTools probes against the
   real web export. This is the **only** place every shader in the game
   actually compiles and executes (SwiftShader, via
