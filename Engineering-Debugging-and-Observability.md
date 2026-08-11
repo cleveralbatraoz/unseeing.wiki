@@ -25,10 +25,10 @@ Sources of truth: `rust/src/nodes/observer.rs` (the reader) and
 `game/tests/probe/restore_probe.gd` with `tools/restore_probe.sh` (the
 reproduction gate).
 
-*Current as of the capture/restore landing (2026-08-11, commit `b58c53e`):
-252 cargo cases, 226 gdUnit4 cases across 28 suites. Constants quoted here
-are the shipped values; the file named beside each one wins if they ever
-disagree.*
+*Current as of the capture/restore merge (2026-08-11, commit `8793c87` on
+`main`): 293 cargo cases, 249 gdUnit4 cases across 29 suites. Constants
+quoted here are the shipped values; the file named beside each one wins if
+they ever disagree.*
 
 ---
 
@@ -400,7 +400,7 @@ state a snapshot would have reported as an omission instead:
 | `the hero body never built its viewmodel — the game is not running` | an uninjected `HeroBody` refused to build. A default pose would restore a walker mid-stride as one standing still |
 | `a level cat was never built — capture refuses a defaulted cat (<name>)` | a defaulted cat is a cat with a different life |
 | `a source holds no beat appointment — the level has not ticked (<name>)` | see below |
-| `the env group is missing or malformed: <key>` | the one group no type signature guards, so the refusal names the **key**, not the group |
+| `the env group is missing or malformed: <key>` | the one group no type signature guards, so the refusal names the **key**, not the group — and wears this grammar rather than the codec's dotted-path one, because the reader who has to fix it is looking at `main.gd::capture_env` ([§10.2](#102-the-json-boundary-and-its-three-hazards)) |
 
 A **source with no appointment** is the sharpest of those, and it is not a
 harmless zero: restoring it would leave the cadence gate to book a fresh
@@ -487,7 +487,7 @@ add the write side's handles and the header:
 | `the blob carries N cats and this level has M` / `…N sound sources and this level has M` | the lists are positional |
 | `the blob's source <name> stands where this level has <name>` | identity is checked, not assumed: same count, different names would write the fan's appointment onto the radio |
 | `restore diverged at <dotted.path> — the blob and the restored world disagree` | the proof failed, and it names the field ([§11](#11-the-restore-transaction)) |
-| `<dotted.path>: <what went wrong>` | the parser's own refusals, before a single handle is fetched — `slots[0].kind: expected a whole number`, `cats[0].tail: expected 5 entries, found 4` |
+| `field <dotted.path>: <what went wrong>` | the codec's own refusals, before a single handle is fetched — `field slots[0].kind: expected a whole number`, `field cats[0].tail: expected 5 entries, found 4`. The opening is one literal in one helper (`fault`, `rust/src/nodes/observer.rs`), so grep for it rather than re-deriving it |
 
 Two of the reader's refusals are worth dwelling on.
 
@@ -922,7 +922,7 @@ a JSON number.**
 | datum | how it crosses |
 |---|---|
 | every float — f64 fields and f32 vector lanes alike | decimal **text that Rust wrote and Rust reads**. Rust's `Display` is the shortest decimal that round-trips and its parser is correctly rounded, so the pair is exact for every finite value, both signed zeros, the infinities and NaN — and it stays readable to a human, which a hex bit pattern would not |
-| every 64-bit integer | text: the cat's two PCG words as **exactly** 16 hex characters (length and hex-digit-ness are checked before parsing, so a hand-edited `"1f"` or `"+1234…"` is refused with the message the reader was always promised), the flicker's stream position as decimal, the state hash as 16 hex characters |
+| every 64-bit integer | text: the cat's two PCG words as **exactly** 16 hex characters (length and hex-digit-ness are checked before parsing, so a hand-edited `"1f"` or `"+1234…"` is refused with `field …: expected 16 hex characters`, the message the reader was always promised), the flicker's stream position as decimal, the state hash as 16 hex characters |
 | small integers — a format version, a pulse kind, a footstep side, an echo budget | plain JSON numbers. They are far inside 2⁵³ and exact there |
 | Godot vector types | **never**. A vector is an array of float text, and a fixed run of vectors an array of those |
 
@@ -941,6 +941,18 @@ missing key, a wrong type, a short array or an unparseable word is an error
 naming its dotted path. **There is no default anywhere in it** — a
 defaulted field would be restored as whatever the scene happened to be
 holding, and the re-capture would then read the same default back and pass.
+
+Every one of those refusals opens with the literal word **`field`** —
+`field cats[0].brain.rng_state: expected 16 hex characters` — composed in
+one helper (`fault`) rather than at each of the seventeen sites that raise
+one. The word is deliberately an ordinary word and **not** a class name:
+`ci/boot_error_pattern.sh`'s `BOOT_ERROR_PATTERN` is the list of classes
+that refuse to *boot*, gated by `test/ci_boot_error_gate.sh`, and a refused
+blob field is a value handed back to the caller that asked for it, not a
+node coming up half-wired. The one exception is the **env group** handed
+straight to `capture()`, which wears the `the env group is missing or
+malformed: <key>` grammar instead of a dotted path, because the reader who
+has to fix it is looking at `main.gd::capture_env` rather than at a file.
 
 ### 10.3 The env contract
 

@@ -45,17 +45,21 @@ Stages in order:
    print two numbers that do not mean the same thing — so the blocks
    between their `# canonicalize-mirror: BEGIN/END` markers are diffed and
    any drift fails here, on every invocation, without a Godot runtime.
-2. **vendored gdUnit4 integrity** (`ci/vendor-gdunit4.sh verify`) — the test
+2. **self-tests for two gates further down** — `test/ci_boot_error_gate.sh`
+   and `test/ci_gdscript_lint_scope.sh`. Pure shell, no Godot, so they sit
+   up here with the other cheap invariant checks rather than after minutes
+   of Rust and export work.
+3. **vendored gdUnit4 integrity** (`ci/vendor-gdunit4.sh verify`) — the test
    bench is third-party code nothing else in the pipeline would notice
    drifting.
-3. **rust gates** — `cargo fmt --check`, `cargo clippy --all-targets -D
+4. **rust gates** — `cargo fmt --check`, `cargo clippy --all-targets -D
    warnings`, `cargo test`, `cargo build --release`.
-4. **gdscript format + lint** — `gdformat --check` and `gdlint` over
+5. **gdscript format + lint** — `gdformat --check` and `gdlint` over
    `game/scripts` and `game/tests`.
-5. **import + headless boot check** — greps the log for `SCRIPT ERROR`,
+6. **import + headless boot check** — greps the log for `SCRIPT ERROR`,
    `SHADER ERROR`, `Parse Error`, `ERROR: Failed to`.
-6. **unit tests** — gdUnit4 headless CLI over `game/tests`.
-7. **determinism probe** (`tools/determinism_probe.sh`) — two seeded
+7. **unit tests** — gdUnit4 headless CLI over `game/tests`.
+8. **determinism probe** (`tools/determinism_probe.sh`) — two seeded
    (`UNSEEING_SEED=1`) headless boots of the real main scene under
    `--fixed-fps 60`, 240 frames each; both must print the identical md5 of
    the canonicalized full-precision snapshot JSON
@@ -63,16 +67,18 @@ Stages in order:
    failure, never a pass. See
    [Debugging §9](Engineering-Debugging-and-Observability) for what the
    hash covers and the vector pretty-print trap it had to dodge.
-8. **restore probe** (`tools/restore_probe.sh`) — the omission detector,
+9. **restore probe** (`tools/restore_probe.sh`) — the omission detector,
    run directly after the determinism probe because it rides on it. Two
    seeded `--fixed-fps 60` boots of the real main scene
    (`game/tests/probe/restore_probe.gd`): the **capture** leg lives 180
    frames, writes a capture blob to a temp file, lives 240 more and prints
    `RESTORE_HASH=`; the **restore** leg boots fresh, applies that blob at
    frame 1, lives the same 240 and prints its own. The two must match.
-9. wasm build → strict web export → precompression → **browser smoke test**
-   (headless-Chrome DevTools probes, `test/web_smoke.sh`) → atomic deploy →
-   **HTTPS byte-verify**.
+10. **editor-mode probe** (`tools/probe_editor_slabs.sh`) — the slab law's
+    other half, and the last stage a `SKIP_EXPORT=1` run reaches.
+11. wasm build → strict web export → precompression → **browser smoke test**
+    (headless-Chrome DevTools probes, `test/web_smoke.sh`) → atomic deploy →
+    **HTTPS byte-verify**.
 
 **What a restore-probe failure means, and what it never means.** The gate
 compares two histories, so a mismatch says some state that influences the
@@ -117,7 +123,7 @@ of them fixed**:
 
 Together these mean the human-readable output cannot be trusted at all.
 The count to compare against is below, and it is the only tripwire for
-hole 1: **226 cases across 28 suites** (commit `b58c53e`). If that number
+hole 1: **249 cases across 29 suites** (commit `8793c87`). If that number
 falls, a suite stopped parsing — go find it, do not assume a test was
 deleted.
 
@@ -144,9 +150,9 @@ or read the shared surface by name (`source.get("data_mat")`).
 ## 3. Tests
 
 - **Rust pure modules** — `cargo test`, no Godot runtime. This is where every
-  law is pinned. 252 cases.
+  law is pinned. 293 cases.
 - **gdUnit4 suites** (`game/tests/`) — engine-level: node behaviour, scene
-  invariants, cross-language shader contracts. 28 suites, 226 cases.
+  invariants, cross-language shader contracts. 29 suites, 249 cases.
 - **Shader contracts** — `data_skins_test.gd` and `shader_contract_test.gd`
   read the shader **sources as text** and assert the GLSL matches its Rust
   reference line by line. The sight math lives in three places at once and
