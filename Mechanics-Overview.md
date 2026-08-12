@@ -27,7 +27,7 @@ is why the repo is source-only.
 
 | Layer | Where | What lives there |
 |---|---|---|
-| **Engine** (hidden) | `rust/` — one gdext GDExtension, crate `unseeing-core` | Every law: wave simulation, echo physics, player kinematics, viewmodel math, level derivation, object-id colouring, geometry generation |
+| **Engine** (hidden) | `rust/` — one gdext GDExtension, crate `unseeing-core` | Every law: wave simulation, echo physics, player kinematics, viewmodel math, level derivation, superface label colouring, geometry generation |
 | **Game** (visible) | `game/` — Godot 4.7 project | Editor-authored `.tscn` scenes, five shaders, and ~400 lines of thin typed GDScript |
 
 The split is a hard rule (`CLAUDE.md`): a non-technical collaborator must be
@@ -72,15 +72,25 @@ rust/src/
                      centerlines, the dev demo tap
   prop_shape.rs      generated geometry (the wedge; boxes and cylinders are
                      engine primitives)
-  oid_palette.rs     the object-id BUDGET + the graph colouring that hands
-                     ids out so every seam draws
+  oid_palette.rs     retired to two primitives (Box3, welsh_powell) the
+                     render/ colouring below still borrows; the per-solid
+                     id budget it used to own is gone
+  render/            the rendering subsystem (2026-08-12): how the world is
+                     SEEN, decoupled from object/placement logic
+    faces.rs         a solid's world box/shape → its face set
+    superface.rs      the merge law over faces — COPLANAR_EPS, PATCH_EPS
+    labels.rs        the role table + graph colouring over superfaces —
+                     MIN_SEP, the label budget
+    paint.rs         bakes labels into CUSTOM0, deals skins/materials
   observe/           the debug observability layer: the state vector and the
     mod.rs           "why" re-computations, all pure and engine-free
     pool.rs          per-slot observation, decoded from the public lanes
     evict.rs         which slot the next sound would claim, and by which rule
     ray.rs           explain_ray — per-wall occlusion detail (see the caveat
                      on Debugging and Observability: it is NOT a shader oracle)
-    oids.rs          explain_oids — touch graph, colouring, seam violations
+    oids.rs          explain_oids's two censuses: the real per-face
+                     coplanar_label_faults postcondition, and the older
+                     solid-granularity touch graph it sits beside
     reflect.rs       explain_reflection — the fan, accounted for ray by ray
   nodes/
     mod.rs           the registered classes, and why two are abstractions
@@ -131,7 +141,7 @@ game/
 7. `hero.update(now, dt)` — rebuild the viewmodel mesh for this pose.
 
 Then the renderer runs two passes ([Rendering](Mechanics-Rendering)):
-the **data pass** writes reveal/object-id/distance into colour channels, and
+the **data pass** writes reveal/label/distance into colour channels, and
 the **hearing pass** turns that into outlines and shells.
 
 ## 5. The five laws that break everything if violated
@@ -139,11 +149,16 @@ the **hearing pass** turns that into outlines and shells.
 1. **Waves only.** Nothing is visible that a wave has not swept, except a
    standing source image and the hero's own cane. If you add a light, a
    fill, or a texture, you have left the genre.
-2. **One outline per object, every seam draws.** Two touching objects with
-   the same flat object id have *no line between them* and melt into one
-   shape. Any new object that can touch something needs an id ≥ 0.08 clear
-   of it — see the budget table in `rust/src/oid_palette.rs` and
-   [Level and Objects](Mechanics-Level-and-Objects).
+2. **One silhouette per object; where two solids overlap they are outlined
+   together.** Flush, continuing surfaces melt into one silhouette — merged
+   same-facing coplanar faces share one label bit-for-bit, by construction,
+   not luck. Bends and steps still draw: a room corner, a shelf edge, a
+   crate's pierce line into a wall. Two SEPARATE touching solids still need
+   labels ≥ 0.08 apart. Creatures and sound sources never merge with the
+   world. The merge law lives in `rust/src/render/superface.rs`, the label
+   budget in `rust/src/render/labels.rs` — see
+   [Level and Objects](Mechanics-Level-and-Objects) and
+   [Rendering](Mechanics-Rendering).
 3. **The always-on-top hack is a FRAGMENT depth write**, never a vertex
    `POSITION` override. Faking clip-space z defeats near-plane clipping, and
    geometry crossing the camera plane rasterises as full-screen projective
@@ -164,7 +179,7 @@ the **hearing pass** turns that into outlines and shells.
 - **[Sound Sources](Mechanics-Sound-Sources)** — the abstraction, the volume
   law, the fan and the radio, and how to add a third.
 - **[Level and Objects](Mechanics-Level-and-Objects)** — authoring the map,
-  the four solid shapes, derivation, and the object-id budget.
+  the four solid shapes, derivation, and the role/label budget.
 - **[Build, Test, Deploy](Engineering-Build-Test-Deploy)** — toolchains,
   pins, the gate, the deploy pipeline, and the traps that have cost real
   time.

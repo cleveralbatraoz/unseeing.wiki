@@ -176,7 +176,7 @@ wall-occluded in `reveal_at`, shared through the data core.)
 | cadence | 0.4 s | 0.7 s |
 | wave speed | 4.5 m/s | 5.0 m/s |
 | slot pressure | 10.0 | ≈ 6.3 |
-| object ids | 0.33 housing, 0.63 blades | 0.05 case, 0.33 fascia |
+| labels (`render::labels::Role`) | Shell 0.33 housing, Moving 0.63 blades | Case 0.05 case, Shell 0.33 fascia |
 | moving parts | pivoting head (with a collider that swings), spinning blades | none |
 
 The fan's head carries a **real collider that pivots with it**, so the cane
@@ -193,8 +193,13 @@ and echo rays strike the fan where it actually points.
    uninjected** (loudly — no silent nulls).
 3. `#[godot_dyn] impl SoundSource for …`. Build limbs with `rig.limb(...)`
    so the standing image reaches them; emit with `source::sound(...)`.
-4. Pick object ids from the source band and add them to the budget table in
-   `oid_palette.rs` (see [Level and Objects](Mechanics-Level-and-Objects)).
+4. Declare which `render::labels::Role` each limb wears — `Case`/`Shell`/
+   `Moving` are already shared across every source (the fan's housing and
+   the radio's fascia both wear `Shell`, since the two stand rooms apart
+   and can never touch), so a new source usually needs NO new budget
+   entry. A genuinely new part category adds one `Role` variant and one
+   line in `role_label` (`rust/src/render/labels.rs`; see
+   [Level and Objects](Mechanics-Level-and-Objects)).
 5. Add `mod <thing>;` to `nodes/mod.rs`. **That is the only shared file you
    touch** — the level, the shaders and the composition root need nothing.
 6. Test the two things that make it different from the others, in the waves
@@ -210,17 +215,18 @@ and echo rays strike the fan where it actually points.
   you construct a source by hand in a test, set `pulses` and `data_mat`
   before `add_child`. Injecting a level that is already in the tree is
   refused loudly: by then derivation has pushed an empty wall table and
-  coloured every id without the sources' anchors, and nothing later repairs
-  either.
+  coloured every label without the sources' anchor classes, and nothing
+  later repairs either.
 - **`wave_speed` and `cadence` carry range hints with positive minimums.**
   Volume and cone width are clamped in Rust; these two cross from the
   Inspector into the pool raw, and the pool rightly refuses a non-positive
   speed — once per beat, forever. The hint stops the state being authored.
 - **A source that MOVES must report `sweep_margin`.** The level takes a
-  source's object-id anchor from the box its meshes fill at derivation time
+  source's anchor classes from the box its meshes fill at derivation time
   — one frame of a sweep. Without the margin, a prop just outside that still
-  silhouette is never banned from the ids the moving part melts into, and
-  the map's seam test (reading the same pose) reports green.
+  silhouette is never banned from the labels the moving part's role
+  occupies, and the map's fault test (reading the same pose) reports clean
+  when it should not.
 - **`tick_sources` clones its handles** before iterating, because the muffle
   reads the level's wall table while the sources are being driven and the
   two must not borrow the level at once.

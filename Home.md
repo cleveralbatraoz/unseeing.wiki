@@ -15,7 +15,8 @@ what. Every page names the file that is the source of truth for each claim.
   everything if violated. *Read this first.*
 - **[Mechanics — Rendering](Mechanics-Rendering)** — the two passes, the
   R/G/B channel protocol, the outline maths (silhouette Laplacian vs
-  object-id crease), the always-on-top acoustic image, the mood layer.
+  per-face superface-label crease), the always-on-top acoustic image, the
+  mood layer.
 - **[Mechanics — Waves](Mechanics-Waves)** — the 64-slot pulse pool, pulse
   kinds and their privileges, reflections and echo scheduling, and the
   analytic wall occlusion shared by Rust and GLSL.
@@ -24,7 +25,8 @@ what. Every page names the file that is the source of truth for each claim.
   the fan and the radio, and how to add a third.
 - **[Mechanics — Level and Objects](Mechanics-Level-and-Objects)** — the
   four solid shapes, what the level derives from an authored scene, **the
-  object-id budget**, the shipped map, and the authoring recipe.
+  role/label budget** (the superface merge law and the graph colouring that
+  hands labels out), the shipped map, and the authoring recipe.
 - **[Engineering — Build, Test, Deploy](Engineering-Build-Test-Deploy)** —
   the two toolchains and why, the gate, how to read a failure, vendoring,
   the binary policy, and the deploy traps that have each cost a real deploy.
