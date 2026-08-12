@@ -49,7 +49,9 @@ used in the same crate as the class, since `AsDyn` is a foreign trait.
 pub trait SoundSource {
     fn hub(&self) -> Vector3;                 // where waves are born, right now
     fn voice(&self) -> Voice;                 // volume, cadence, speed, spread
-    fn oids(&self) -> &'static [f64];         // the flat ids it paints its limbs with
+    fn role_count(&self) -> usize;            // how many ids it paints its limbs with
+    fn set_role_oids(&mut self, oids: &[f64]); // retag every limb of each role
+    fn role_oid(&self, role: usize) -> f64;    // the id ROLE currently carries
     fn inject(&mut self, pulses: Gd<RefCounted>, skin: Gd<Material>);
     fn advance(&mut self, t: f64);            // clockwork + emit whatever falls due
     fn set_image(&mut self, image: f64);      // standing silhouette strength
@@ -58,11 +60,20 @@ pub trait SoundSource {
 }
 ```
 
-`SourceRig` (same file) holds the two organs every source has: the cadence
-gate and the list of mesh limbs (so the standing image can reach all of
-them). It deliberately does **not** own `pulses`/`data_mat` — those stay
-visible in each node's own `#[var]` fields where a designer and a test can
-see them.
+A source no longer carries a fixed object id: `role_count()` roles (a fan is
+two — housing, blades; a radio is two — case, fascia) enter the SAME
+six-slot `WORLD_OIDS` colouring the world's solids draw from, and
+`set_role_oids` retags every limb once `WaveLevel::assign_oids` has coloured
+them. See [Level and Objects §3](Mechanics-Level-and-Objects) for the full
+mechanism and why two identical role boxes always separate with no `Fixed`
+anchor.
+
+`SourceRig` (same file) holds the three organs every source has: the
+cadence gate, the list of mesh limbs (so the standing image can reach all
+of them), and each limb's ROLE tag (so `set_role_oids`/`role_oid` can find
+the right subset by role alone). It deliberately does **not** own
+`pulses`/`data_mat` — those stay visible in each node's own `#[var]` fields
+where a designer and a test can see them.
 
 ## 3. THE VOLUME LAW
 
@@ -176,7 +187,7 @@ wall-occluded in `reveal_at`, shared through the data core.)
 | cadence | 0.4 s | 0.7 s |
 | wave speed | 4.5 m/s | 5.0 m/s |
 | slot pressure | 10.0 | ≈ 6.3 |
-| object ids | 0.33 housing, 0.63 blades | 0.05 case, 0.33 fascia |
+| object ids | 2 roles (housing, blades), coloured with the world | 2 roles (case, fascia), coloured with the world |
 | moving parts | pivoting head (with a collider that swings), spinning blades | none |
 
 The fan's head carries a **real collider that pivots with it**, so the cane
@@ -191,10 +202,17 @@ and echo rays strike the fan where it actually points.
    `#[var] pulses`, `#[var] data_mat`, `#[export]` knobs defaulting to the
    shipped constants, a `SourceRig`, and a `_ready` that **refuses to build
    uninjected** (loudly — no silent nulls).
-3. `#[godot_dyn] impl SoundSource for …`. Build limbs with `rig.limb(...)`
-   so the standing image reaches them; emit with `source::sound(...)`.
-4. Pick object ids from the source band and add them to the budget table in
-   `oid_palette.rs` (see [Level and Objects](Mechanics-Level-and-Objects)).
+3. `#[godot_dyn] impl SoundSource for …`. Build limbs with
+   `rig.limb(parent, mesh, at, rotation, role, oid, skin)`, tagging each
+   with its ROLE (0, 1, …) so `set_role_oids`/`role_oid` can find it again;
+   `oid` is the build-time default — the first `role_count()` entries of
+   `WORLD_OIDS` — for a preview built outside any level. Implement
+   `role_count`, `set_role_oids` and `role_oid` by forwarding to
+   `self.rig`. Emit with `source::sound(...)`.
+4. No id to pick and nothing to add to `oid_palette.rs`'s budget table: the
+   level's `assign_oids` enters every role you declared into the colouring
+   automatically, the same way it enters a wall (see
+   [Level and Objects §3](Mechanics-Level-and-Objects)).
 5. Add `mod <thing>;` to `nodes/mod.rs`. **That is the only shared file you
    touch** — the level, the shaders and the composition root need nothing.
 6. Test the two things that make it different from the others, in the waves
@@ -210,17 +228,17 @@ and echo rays strike the fan where it actually points.
   you construct a source by hand in a test, set `pulses` and `data_mat`
   before `add_child`. Injecting a level that is already in the tree is
   refused loudly: by then derivation has pushed an empty wall table and
-  coloured every id without the sources' anchors, and nothing later repairs
-  either.
+  coloured every id without the sources' roles in the graph, and nothing
+  later repairs either.
 - **`wave_speed` and `cadence` carry range hints with positive minimums.**
   Volume and cone width are clamped in Rust; these two cross from the
   Inspector into the pool raw, and the pool rightly refuses a non-positive
   speed — once per beat, forever. The hint stops the state being authored.
 - **A source that MOVES must report `sweep_margin`.** The level takes a
-  source's object-id anchor from the box its meshes fill at derivation time
+  source's touch-graph box from the box its meshes fill at derivation time
   — one frame of a sweep. Without the margin, a prop just outside that still
-  silhouette is never banned from the ids the moving part melts into, and
-  the map's seam test (reading the same pose) reports green.
+  silhouette is never separated from the ids the moving part could melt
+  into, and the map's seam test (reading the same pose) reports green.
 - **`tick_sources` clones its handles** before iterating, because the muffle
   reads the level's wall table while the sources are being driven and the
   two must not borrow the level at once.
