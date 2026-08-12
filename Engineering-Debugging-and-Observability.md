@@ -305,36 +305,63 @@ to `source_crossings`, not to the camera's.
 **Read [§1](#1-the-one-rule-and-the-one-thing-this-tool-cannot-do) before
 using this for a shader bug.**
 
-**`explain_oids() -> Dictionary`** — the touch graph over every painted box
-in the level, and whether the flat object ids actually draw the seams.
-Returns `names` and `oids` (parallel and complete — every censused box
-reports its id whether it touches anything or not), `pairs` (`a`, `b`,
-`name_a`, `name_b`, `oid_a`, `oid_b`, `delta`, `draws`), `violations`
-(indices into `pairs`), and `min_sep` (`oid_palette::MIN_SEP` = 0.08). A pair
-with `draws == false` is two touching objects that melt into one silhouette —
-the failure mode [Level and Objects](Mechanics-Level-and-Objects) exists to
-prevent.
+**`explain_oids() -> Dictionary`** — two censuses at two different
+granularities, both over the same painted level, because the superface
+campaign (2026-08-12) gave the label law a real per-FACE postcondition
+without deleting the older per-SOLID one that still answers a question the
+new one cannot.
 
-**The census measures what `WaveLevel::assign_oids` measured**, which is the
-only way the check can be as strong as the law it explains
-(`rust/src/nodes/level.rs`):
+**`superfaces`** and **`faults`** are the new surface, reading
+`WaveLevel::face_census()` — the exact `faces`/superface-classes/labels the
+last `paint_labels()` derive produced, no second computation:
 
-- the painted solids, and the two slabs everything stands on;
-- each sound source under its **swept** box — grown by `sweep_margin`,
-  exactly as the colouring grows it, so a crate the fan's guard ring reaches
-  on half of every cycle is a pair rather than a clean bill of health. One
-  entry per id a source paints its limbs with, all sharing that box;
-- the level's **creatures**: `WaveCat` carries a hardcoded id in the 0.7+
-  band precisely so it cannot melt into the wall it walks past, and its id is
-  read back off the limb the shader draws from.
+- `superfaces`: one entry per class the colouring produced,
+  `{"class": i64, "members": [name, ...]}` — the distinct solids
+  contributing a face to that class, first-appearance order. A genuine wall
+  junction (BorderNorth and DividerNorth on the shipped map) lands in ONE
+  class together, because their touching faces are coplanar and same-facing
+  and therefore share one label bit-for-bit by construction.
+- `faults`: the postcondition itself — `{"name_a", "name_b", "label_a",
+  "label_b"}` per pair `render::superface::is_merge_candidate` calls a
+  merge candidate (same-facing, coplanar, genuinely overlapping) whose
+  labels are NOT `.to_bits()`-identical. Expected empty on any healthy
+  level; `test_shipped_level_has_no_label_faults`
+  (`game/tests/map_test.gd`) pins `faults == []` on the shipped map as the
+  standing invariant. This is the direct descendant of the pre-superface
+  `coplanar_fights`/`EyeBand` census that used to live in
+  `rust/src/observe/oids.rs` — that machinery (the eye-height gate, the
+  walk-bob-widened gaze, the `CREASE_FLOOR` fade) is GONE outright, because
+  the real per-face law makes "is this pixel near the eye's sightline"
+  irrelevant: a fault is a fault on any plane, always, not only the ones a
+  standing hero happens to be looking at.
 
-**`HeroBody` is not in the census and cannot be**: it is a child of the
+**`pairs`, `violations`, `oids`, `names` and `min_sep`** are the OLD surface
+and are byte-for-byte unchanged (`WaveLevel::oid_census`, formerly named
+`assign_oids`, still the source; `min_sep` is still `oid_palette::MIN_SEP`
+= 0.08). They still answer their question correctly for what they were
+always scoped to — two SEPARATE solids that never coplanar-merged — but
+read every touching pair the census reports, merged or not, with no
+merge-aware filtering. Each entry's `oid`/`draws` is `mesh_first_label`'s
+bridged read: one mesh's FIRST `CUSTOM0` vertex standing in for the whole
+solid. That bridge is EXACT for a solid that never merged (the singleton
+collapse guarantees one uniform label across every one of its faces) and
+only APPROXIMATE for one that did — a merged solid's bridged value names
+only its own first face's class, never the partner's it fused with. A
+genuinely merged pair (BorderNorth/DividerNorth) is therefore checked here
+exactly like any other touching pair, and today it happens to read clean
+only because neither wall's ordinal-0 face is the one that actually
+merged — an **open fragility**, not a property this code enforces
+(`rust/src/nodes/level.rs::oid_census`'s own doc comment states this
+plainly; do not trust `pairs`/`violations` to catch a merge-side regression
+the way `faults` does).
+
+**`HeroBody` is not in either census and cannot be**: it is a child of the
 composition root, not of the level, so the level's own walk never sees it.
-The other occupant of the creature band is therefore outside this report.
 
-This is the observable that answers "why did that seam disappear" without a
-single pixel, and `test_the_shipped_level_has_no_object_id_violations`
-holds the shipped map to it in the gate.
+`faults == []` is now the observable that answers "why did that seam
+disappear or z-fight" without a single pixel, at the granularity the law
+actually operates on; `pairs`/`violations` remain useful for "are these two
+NAMED solids separated enough", which is a different, coarser question.
 
 **`explain_eviction(now: float) -> Dictionary`** — which slot the next sound
 would claim and by which of the four rules. Eviction happens between frames
