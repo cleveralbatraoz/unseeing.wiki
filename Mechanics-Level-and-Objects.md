@@ -10,17 +10,26 @@ Sources of truth: `rust/src/nodes/level.rs` (derivation and injection),
 `rust/src/nodes/solid.rs` (the abstraction), `rust/src/nodes/wall.rs`,
 `rust/src/nodes/props.rs`, `rust/src/level_plan.rs` (the pure math),
 `rust/src/prop_shape.rs` (generated geometry),
-`rust/src/oid_palette.rs` (**the object-id budget**),
-`game/tests/map_test.gd` (the shipped map's invariants).
+`rust/src/render/{faces,superface,labels,paint}.rs` (**the role/label
+budget** — the rendering subsystem that replaced the object-id budget,
+2026-08-12), `game/tests/map_test.gd` (the shipped map's invariants).
 
 ---
 
 ## 1. The four solids
 
 All four reach the level through **one** door, `trait WaveSolid`:
-`set_material`, `set_oid`, `oid`. The level collects them with
+`set_material`. The level collects them with
 `Gd::try_dynify::<dyn WaveSolid>()` and names none of them. A fifth shape is
 a new file plus one `mod` line.
+
+**The trait shrank on 2026-08-12.** It used to also carry `set_oid`/`oid`
+— the per-instance flat id the old colouring painted every solid with. The
+superface campaign's derive-time paint pass (`render::paint`) replaced that
+with a real per-face label baked straight into each mesh's `CUSTOM0`
+channel, read back off the mesh itself; no solid needs to speak for its own
+id through this trait any more, and every solid's own `#[func] oid()`
+(where one exists, for debug reads) goes straight to its `Skin` instead.
 
 | class | shape | origin | occludes? | knobs |
 |---|---|---|---|---|
@@ -127,7 +136,10 @@ contracts):
    and pushed as `u_walls` / `u_wall_count` / `u_wall_top` to both data
    skins; `wall_rects()` hands the same table to the hearing pass.
    Truncated at `MAXW = 32` **loudly**.
-4. **Object ids** — the graph colouring (below).
+4. **Labels** — every painted solid's faces, merged into superfaces and
+   coloured against the role table, then baked into each mesh's `CUSTOM0`
+   (below): `faces → superfaces → labels → paint`, one derive-time pass
+   run from `paint_labels()` after the census above it.
 5. **The spawn** — a `Marker3D` child named `SpawnPoint`, standing on the
    floor, facing where the hero should look; lifted by `SPAWN_LIFT = 0.9`
    to capsule height. Missing ⇒ loud error, level origin as fallback.
@@ -144,61 +156,121 @@ the slabs; the acoustic-image skin plus the pool to every source; the pool
 plus the world skin to the cat. **A designer never assigns any of this** —
 dropping a node under the level is enough.
 
-## 3. THE OBJECT-ID BUDGET
+## 3. THE ROLE / LABEL BUDGET
 
-The G channel is one number in `[0, 1]` and every object has to fit in it.
-Most do not need their own: five **world ids** are handed out by the
-colouring and reused wherever no pixel shows two solids meeting. What needs
-a **fixed** id is anything the colouring cannot see.
+**This section describes the law the 2026-08-12 superface campaign
+replaced the object-id budget with.** The G channel is still one number in
+`[0.15, 0.96]` (the sRGB-safe band; a value below ≈0.027 crushes to zero on
+the round trip, so 0.15 keeps real margin) and every FACE has to fit in it
+— the unit changed from *object* to *face*, which is the whole reason a
+wall corner can draw a crease while its own flush cap melts into the next
+wall.
+
+At derive, every painted solid contributes its **faces** (`render::faces`
+— a box 6, a wedge 5, a column 3: two rims and the curved side as one
+face, a slab 6). `render::superface::superfaces` decides which faces share
+one label:
+
+- **Merge**: same axis, same outward-facing direction (min-with-min or
+  max-with-max), planes coplanar within `COPLANAR_EPS` (`2e-3`) with
+  tangent-rectangle overlap past `PATCH_EPS` (`1e-3`). All faces in one
+  superface get ONE label — bit-identical, so the two writers of any
+  fighting pixel agree by construction.
+- **Everything else that touches** — faces sharing a mesh edge within a
+  cluster, visible face pairs of touching solids across cluster members,
+  anything crossing a cluster boundary — takes a label at least `MIN_SEP`
+  = 0.08 away (`render/labels.rs`).
+- **A solid that overlaps nothing is a SINGLETON**: its faces collapse to
+  ONE class regardless of rule (a) above, so a lone box, column or wedge
+  costs exactly one label and draws exactly the pre-superface look — one
+  silhouette, no interior lines. Without this collapse the shipped map
+  starved outright (93 superfaces short of a 5-entry palette): rule (a)
+  applied with no cluster scoping demanded six mutually-disjoint labels
+  for any two ordinary touching solids, since a box's own face graph is
+  3-chromatic per side.
+
+`render::labels::Role`/`role_label` is the one fixed table every creature
+and source's own limbs read at build time (`render/labels.rs`), replacing
+the id constants that used to live scattered across `nodes/radio.rs`,
+`nodes/fan.rs`, `nodes/cat.rs`, `nodes/hero.rs` and `nodes/level.rs`'s own
+`OID_FLOOR`/`OID_CEIL`:
 
 ```
- id    who                                     assigned in
- ----  --------------------------------------  ------------------------
- 0.05  a source's CASE — the part that stands   nodes/radio.rs
-       on world geometry (the radio's chassis)
- 0.15  the FLOOR slab                           nodes/level.rs
- 0.25  }                                        nodes/level.rs, by the
- 0.34  }  WORLD_OIDS — every wall, box,         colouring: reused freely
- 0.43  }  column and wedge in the level         between solids that
- 0.52  }                                        never touch
- 0.61  }
- 0.33  a source's SHELL — the fan's housing,    nodes/fan.rs,
-       the radio's fascia                       nodes/radio.rs
- 0.63  a source's MOVING part (fan blades)      nodes/fan.rs
- 0.70  the companion cat                        nodes/cat.rs
- 0.82  the hero's legs and torso                nodes/hero.rs
- 0.90  the CEILING slab                         nodes/level.rs
- 0.96  the hero's arm and cane                  nodes/hero.rs
+ label  role                                    who
+ -----  --------------------------------------  ------------------------
+ 0.05   Case  — a source's CASE, the part that   the radio's chassis
+        stands on world geometry
+ 0.15   Floor — the FLOOR slab
+ 0.33   Shell — a source's SHELL                 the fan's housing,
+                                                  the radio's fascia
+ 0.63   Moving — a source's MOVING part          the fan's blades
+ 0.70   Cat — the companion cat
+ 0.82   HeroBody — the hero's legs and torso
+ 0.90   Ceiling — the CEILING slab
+ 0.96   HeroCane — the hero's arm and cane
 ```
 
-Two entries sit closer than `MIN_SEP = 0.08` on purpose (0.33 against 0.34,
-0.63 against 0.61) — that is exactly what the `Fixed` anchor machinery is
-for: a wall that *touches* a source is banned from the ids near it and takes
-another from the palette, while walls elsewhere keep all five. Reserving a
-clear band for every fixture would spend the channel on adjacencies that
-never happen.
+`Case` (0.05) is grandfathered below the 0.15 comfort line — the radio
+chassis's pre-existing value, unmoved because moving it was out of scope
+for the campaign, not because 0.05 is a good one. Every role class is an
+**anchor**: excluded from the colouring entirely, its label given
+directly, and every OTHER class it touches banned from any palette slot
+within `MIN_SEP` of it — a wall touching a source is banned from the
+slots near that source's role labels and takes another from the world
+palette (`WORLD_OIDS`, `[0.25, 0.34, 0.43, 0.52, 0.61]`, `nodes/level.rs`,
+unchanged from before the campaign), while walls elsewhere keep all five.
+**Creatures and sources never merge with the world or each other**: their
+geometry is curved/limb-built, so no same-facing flat-face contact with
+the world exists and no merge candidate ever reopens there. Slabs are
+anchors too — `Floor` at 0.15, `Ceiling` at 0.90 — because walls ABUT them
+(opposite-facing contact, never a merge candidate), so the wall–floor and
+wall–ceiling seams keep drawing exactly as before.
 
-The **source band is reused across sources** under the same law as the world
-palette: the fan's housing and the radio's fascia share 0.33 because the two
-stand rooms apart and can never touch.
+### The wall-merge warning
+Walls are structural, so a prop's overlap joining it into a wall cluster is
+more often an accident than intent — and unlike a prop-prop merge (silent,
+see below), it names itself at derive: `render::paint::wall_merge_warnings`
+walks every non-wall solid sharing a cluster with any wall and logs, by
+name, that its faces now take the wall's labels and its pierce lines draw.
+Prop–prop merges stay silent; only a wall cluster warns.
+
+### KNOWN_MERGES — the two lawful, silent exceptions
+Two prop-prop merges are real, verified, and deliberately unwarned:
+`ShelfSideA`/`ShelfSideB` merging into `ShelfBack`, and `RackSideA`/
+`RackSideB` merging into `RackBack` — two bookcase assemblies whose sides
+are flush with their own backs by authored design, not an accident a
+designer needs to hear about. `game/tests/map_test.gd`'s `KNOWN_MERGES`
+names these four pairs explicitly as the ONLY solids the shipped map's
+`mesh_first_label`-bridged ground-truth check treats as an intentional
+merge rather than a violation — anything else that reads as merged and is
+not on this list is a bug, not a feature.
 
 ### The colouring
-`oid_palette::assign(boxes, fixed, palette)`:
+`render::labels::assign(sf, anchors, palette)`:
 
-- builds the exact **touch graph** (`TOUCH_EPS = 0.01`, so boxes sharing a
-  face exactly — a wall standing on a floor — count as touching),
-- bans, per box, every palette slot within `MIN_SEP` of a fixed neighbour it
-  touches — a source's anchor being grown first by its `sweep_margin`, so a
-  moving part's whole swept volume bans, not just the pose sampled,
-- colours greedily in **Welsh–Powell order** (most-constrained first, ties
-  by scene index) — not optimal (graph colouring is NP-hard) but
-  **deterministic**, which is the non-negotiable half: desktop and wasm must
-  colour identically or they draw different worlds,
-- never panics. A box it cannot satisfy takes the least-contended slot and
-  the level reports `starved` loudly.
+- takes the superface graph `render::superface::superfaces` already built
+  (classes plus `separations` — the pairs that must land `MIN_SEP` apart),
+- excludes every anchored class (a role, a slab) and gives it its fixed
+  label directly, banning every palette slot within `MIN_SEP` of it for
+  every class it separates from,
+- colours the remainder greedily in **Welsh–Powell order**
+  (most-constrained class first, ties by class index) — borrowed, not
+  forked, from `oid_palette::welsh_powell`, the same algorithm the retired
+  per-solid colouring used — **deterministic**, which is the
+  non-negotiable half: desktop and wasm must colour identically or they
+  draw different worlds,
+- never panics. A class it cannot satisfy takes the least-contended slot
+  and the level reports `starved` loudly (`WaveLevel::paint_labels`) —
+  `starved == 0` is pinned on the shipped map
+  (`test_shipped_level_derives_with_no_starved_classes`).
 
-Cost is `O(n²)` in the box count for the graph, paid once at level build
-(n = 125 in the shipped map).
+The old per-solid machinery this replaced —
+`oid_palette::assign`/`Fixed`/`Assignment` — is retired outright (no
+caller left); `Box3`/`NO_OID`/`MIN_SEP`/`TOUCH_EPS`/`separated`/
+`welsh_powell` stay live as the primitives the new colouring still borrows.
+**Never assign labels by cycling a palette by scene index** — with more
+classes than palette entries some neighbouring pair always collides, and
+*which* pair depends on node-add order.
 
 **Never assign ids by cycling a palette by scene index.** With more boxes
 than entries some neighbouring pair always collides, and *which* pair
@@ -240,16 +312,26 @@ root, so these hold however it is edited:
 - the spawn is inside the bounds; the demo tap sits on the dividing wall's
   face;
 - the census: 19 walls, 72/27/7 props by shape;
-- **the seam law over all 125 painted solids** — every touching pair
-  separated by at least `MIN_SEP`, and ids *reused* between distant ones
-  (a run that gave every box its own id would pass the seam law while
-  proving nothing);
+- **`faults == []`** — the real per-face postcondition
+  (`test_shipped_level_has_no_label_faults`): zero same-facing coplanar
+  overlapping face pairs with unequal labels, on any plane, checked
+  through `explain_oids`'s `faults` key (see
+  [Engineering — Debugging and Observability](Engineering-Debugging-and-Observability)).
+  This is the standing invariant the old solid-granularity seam law used to
+  approximate, now enforced by construction rather than by a census that
+  could only see solids, not faces;
+- **`starved == 0`** — the colouring never fell back to an unsatisfiable
+  class (`test_shipped_level_derives_with_no_starved_classes`);
+- **the wall junction merges its cap and separates its corner** — a live
+  structural pin on real `WaveWall` meshes (BorderNorth/DividerNorth),
+  proving the merge law through the real node → mesh pipeline, not a bare
+  fixture;
 - **nothing buried in a wall** — a prop inside one is invisible from the far
   side and unreachable from the near one, and no engine system would notice;
 - **nothing through the floor or ceiling, nothing outside the room**;
-- **no solid melts into a sound source it touches** — the tightest pair in
-  the budget (a source's shell at 0.33 against the world's 0.34) and the one
-  the box census structurally cannot see.
+- **no solid melts into a sound source it touches** — creatures and sources
+  are anchors that never enter the colouring, so this holds by construction
+  now rather than by a palette gap the old box census could not see.
 
 ## 6. Authoring recipe
 
