@@ -272,10 +272,6 @@ caller left); `Box3`/`NO_OID`/`MIN_SEP`/`TOUCH_EPS`/`separated`/
 classes than palette entries some neighbouring pair always collides, and
 *which* pair depends on node-add order.
 
-**Never assign ids by cycling a palette by scene index.** With more boxes
-than entries some neighbouring pair always collides, and *which* pair
-depends on the order the designer happened to add nodes in.
-
 ## 4. The shipped map
 
 28 × 28 m, wall centerlines 0.6 m inside the edges. 19 walls, 106 props
