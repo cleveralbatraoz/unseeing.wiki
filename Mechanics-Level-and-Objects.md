@@ -147,69 +147,40 @@ dropping a node under the level is enough.
 ## 3. THE OBJECT-ID BUDGET
 
 The G channel is one number in `[0, 1]` and every object has to fit in it.
-Most do not need their own: six **world ids** (`WORLD_OIDS`) are handed out
-by the colouring and reused wherever no pixel shows two solids meeting. What
-needs a **fixed** id is anything the colouring cannot see.
+Most do not need their own: five **world ids** are handed out by the
+colouring and reused wherever no pixel shows two solids meeting. What needs
+a **fixed** id is anything the colouring cannot see.
 
 ```
  id    who                                     assigned in
  ----  --------------------------------------  ------------------------
+ 0.05  a source's CASE — the part that stands   nodes/radio.rs
+       on world geometry (the radio's chassis)
  0.15  the FLOOR slab                           nodes/level.rs
- 0.05  }                                        nodes/level.rs, by the
- 0.25  }                                        colouring below: reused
- 0.34  }  WORLD_OIDS — every wall, box,         freely between solids
- 0.43  }  column, wedge and SOUND SOURCE ROLE   and source roles that
- 0.52  }  in the level                          never touch
+ 0.25  }                                        nodes/level.rs, by the
+ 0.34  }  WORLD_OIDS — every wall, box,         colouring: reused freely
+ 0.43  }  column and wedge in the level         between solids that
+ 0.52  }                                        never touch
  0.61  }
+ 0.33  a source's SHELL — the fan's housing,    nodes/fan.rs,
+       the radio's fascia                       nodes/radio.rs
+ 0.63  a source's MOVING part (fan blades)      nodes/fan.rs
  0.70  the companion cat                        nodes/cat.rs
  0.82  the hero's legs and torso                nodes/hero.rs
  0.90  the CEILING slab                         nodes/level.rs
  0.96  the hero's arm and cane                  nodes/hero.rs
 ```
 
-**A sound source no longer carries a fixed id.** Earlier the fan's housing
-and blades and the radio's case and fascia were `Fixed` anchors the world
-colouring had to steer clear of. Now every source publishes
-`role_count()` roles through `SoundSource` (a fan is two: housing and
-blades; a radio is two: case and fascia), and `WaveLevel::assign_oids`
-enters each ROLE into the SAME six-slot colouring exactly as it enters a
-wall — appended after the solids, in scene order, all sharing the source's
-swept union box. What makes that safe is `Box3::touches`'s own rule: two
-roles of ONE source are identical boxes, and equal boxes always touch each
-other, so the touch graph forces them apart with no fixed anchor needed —
-the same way it forces two touching walls apart. The chosen ids are pushed
-back with `SoundSource::set_role_oids(&[f64])`, retagging every limb of each
-role (`SourceRig::limb` tags each mesh with its role when it is built, so
-the retag knows which limbs belong to which id). Built OUTSIDE a level — a
-prefab preview, a standalone test — a source still shows two DISTINCT ids:
-each class defaults its roles to the first `role_count()` entries of
-`WORLD_OIDS` at build time, and the level's colouring simply overwrites them
-once the source is placed.
+Two entries sit closer than `MIN_SEP = 0.08` on purpose (0.33 against 0.34,
+0.63 against 0.61) — that is exactly what the `Fixed` anchor machinery is
+for: a wall that *touches* a source is banned from the ids near it and takes
+another from the palette, while walls elsewhere keep all five. Reserving a
+clear band for every fixture would spend the channel on adjacencies that
+never happen.
 
-**Only the slabs remain `Fixed` anchors.** The floor and ceiling are outside
-the colouring's own graph (everything stands on the floor, so it would
-constrain nothing to include it) and keep dedicated ids, `0.15` and `0.90`,
-clear of every `WORLD_OIDS` entry by at least `MIN_SEP`.
-
-One pair still sits closer than `MIN_SEP = 0.08` than the design would
-otherwise choose: the ceiling's `0.90` against the hero's cane at `0.96`.
-That is accepted rather than protected — the cane paints its own limb
-directly and never touches `assign` at all, so there is no `Fixed`
-machinery to act on, and a first-person limb cannot interpenetrate world
-geometry the way a prop can.
-
-### THE CAPACITY LAW
-Within one mutually-touching cluster, **two ids per source plus one per
-world solid must fit in the six `WORLD_OIDS` slots**; the seventh starves,
-loudly. World solids alone already meet that ceiling on their own — seven
-mutually-touching walls exhaust six slots — and a source spends its two on
-these same six: a room with a fan, a radio and two walls, all touching,
-exactly fills the palette (six coloured boxes, zero starved); one more
-mutually-touching object is the one that starves. A starved node is named
-in **whichever domain it actually is** — a starved solid's fault says to
-move IT; a starved source role's fault says the source costs TWO ids and
-moving THE SOURCE is the fix, never a solid that happens to land on the
-same numeric slot.
+The **source band is reused across sources** under the same law as the world
+palette: the fan's housing and the radio's fascia share 0.33 because the two
+stand rooms apart and can never touch.
 
 ### The colouring
 `oid_palette::assign(boxes, fixed, palette)`:
@@ -217,7 +188,8 @@ same numeric slot.
 - builds the exact **touch graph** (`TOUCH_EPS = 0.01`, so boxes sharing a
   face exactly — a wall standing on a floor — count as touching),
 - bans, per box, every palette slot within `MIN_SEP` of a fixed neighbour it
-  touches — today that is only the floor and ceiling slabs,
+  touches — a source's anchor being grown first by its `sweep_margin`, so a
+  moving part's whole swept volume bans, not just the pose sampled,
 - colours greedily in **Welsh–Powell order** (most-constrained first, ties
   by scene index) — not optimal (graph colouring is NP-hard) but
   **deterministic**, which is the non-negotiable half: desktop and wasm must
@@ -225,18 +197,8 @@ same numeric slot.
 - never panics. A box it cannot satisfy takes the least-contended slot and
   the level reports `starved` loudly.
 
-`WaveLevel::assign_oids` builds the two lists `assign` colours through the
-pure, cargo-tested `level_plan::build_coloured_nodes` — solids (their own
-census index, one box each) then sources (their own census index, the swept
-box, `role_count()`) — which returns a `Vec<ColouredNode>` naming EVERY
-coloured box as either `Solid(i)` or `SourceRole { source, role }`. That
-two-domain map is what lets a starved index be translated back to the right
-kind of node (`starved_coloured_nodes`) rather than a raw position that
-could mean either. A source whose rig never built (uninjected, refused)
-offers no box and is skipped without shifting any later source's own census
-index — each `ColouredNode` carries its OWN index, never a running count.
-
-Cost is `O(n²)` in the box count for the graph, paid once at level build.
+Cost is `O(n²)` in the box count for the graph, paid once at level build
+(n = 125 in the shipped map).
 
 **Never assign ids by cycling a palette by scene index.** With more boxes
 than entries some neighbouring pair always collides, and *which* pair
@@ -285,10 +247,9 @@ root, so these hold however it is edited:
 - **nothing buried in a wall** — a prop inside one is invisible from the far
   side and unreachable from the near one, and no engine system would notice;
 - **nothing through the floor or ceiling, nothing outside the room**;
-- **no solid melts into a sound source it touches** — a source's roles now
-  compete for the same `WORLD_OIDS` slots as any wall or box, so this is one
-  more instance of the general seam law rather than a special case, and it
-  is the pair the box census structurally cannot see on its own.
+- **no solid melts into a sound source it touches** — the tightest pair in
+  the budget (a source's shell at 0.33 against the world's 0.34) and the one
+  the box census structurally cannot see.
 
 ## 6. Authoring recipe
 
@@ -302,10 +263,8 @@ root, so these hold however it is edited:
    source in scene order is what the dev demo tap aims at.
 4. Drop a `Marker3D` named `SpawnPoint`, on the floor, rotated to face.
 5. Set the level's `extents` to cover the plan.
-6. Run the suites. If `starved` appears in the log, the geometry (walls,
-   boxes, and every source, which costs TWO ids for its two roles) is
-   denser than six ids can colour — spread it, move a source clear of what
-   it touches, or widen `WORLD_OIDS`.
+6. Run the suites. If `starved` appears in the log, the geometry is denser
+   than five ids can colour — spread it or widen `WORLD_OIDS`.
 
 Nothing else. No materials, no ids, no tables: the level derives all of it.
 
