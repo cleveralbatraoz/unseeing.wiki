@@ -7,7 +7,11 @@ screen texture and produces every pixel the player ever sees.
 Sources of truth: `game/shaders/pulse_pool.gdshaderinc` (the shared
 protocol), `data_core.gdshaderinc` (shared fragment machinery),
 `data_pass.gdshader` (world), `data_xray.gdshader` (sources),
-`hearing_post.gdshader` (the hearing pass), `game/scripts/main.gd` (wiring).
+`hearing_post.gdshader` (the hearing pass), `game/scripts/main.gd` (wiring),
+`rust/src/render/{faces,superface,labels,paint}.rs` (the superface label
+law and the derive-time bake that fills G — the **rendering subsystem**,
+decoupled from object/placement logic since the 2026-08-12 superface
+campaign).
 
 ---
 
@@ -19,18 +23,29 @@ Every data-writing skin packs the same three numbers (`pack_data` in
 | channel | contents |
 |---|---|
 | **R** | **reveal** — how recently and strongly a wave swept this point, modulated by the nervous-light flicker and faded with camera distance |
-| **G** | **object id** — the flat per-instance `u_oid` when the level assigned one, else a normal-derived value `0.5 + n.x*0.30 + n.y*0.17 + n.z*0.09` |
+| **G** | **the superface label** — a per-VERTEX value baked into each mesh's `CUSTOM0.x` by the derive-time paint pass (`render::paint`) and carried straight through as the varying `v_label`; `pack_data` returns it unmodified. No per-instance uniform, no normal-derived fallback — every object's G comes from its own geometry, never an override |
 | **B** | **camera distance** / `DIST_PACK_RANGE` (40 m), clamped |
 
 Distance is packed on purpose rather than read from the depth texture: the
 depth texture is unreliable on WebGL2/Compatibility, and the web build is a
 first-class target.
 
+**The old per-instance protocol is gone outright, not superseded.** Before
+2026-08-12 G carried a flat `u_oid` instance uniform when the level's
+graph-colouring assigned one, or else a value derived from the vertex
+normal (`0.5 + n.x*0.30 + n.y*0.17 + n.z*0.09`) as a fallback for anything
+unpainted. Both are deleted: `u_oid`, every
+`set_instance_shader_parameter("u_oid", …)` push, and the normal-derived
+branch in `pack_data`. `varying vec3 v_nworld` is gone with the fallback
+that was its only reader; `v_world` survives (still needed for the reveal
+loop and the x-ray edge clamp) but no longer feeds G. `shader_contract_test.gd`
+pins that no shader file in the tree mentions `u_oid` anywhere.
+
 ## 2. The two skins
 
 Both skins `#include "res://shaders/data_core.gdshaderinc"` and share the
-reveal loop, the object id, and the wall table. They differ in exactly three
-things.
+reveal loop, the label varying, and the wall table. They differ in exactly
+three things.
 
 | | `data_pass` (WORLD) | `data_xray` (ACOUSTIC IMAGE) |
 |---|---|---|
@@ -39,9 +54,11 @@ things.
 | depth | real write + test | `DEPTH = source_depth(distance)` — inside the always-on-top BAND |
 | standing floor | `u_base` (material-wide; 0 for the world, 0.85 for the cane) | `u_source_floor` (**instance** uniform, per source per frame) |
 
-`v_world` and `v_nworld` stay **true** world values even while the
-rasterised depth is faked, so the distance in B and the normals in G never
-lie.
+Both skins' `vertex()` sets `v_label = CUSTOM0.x` — one line, identical in
+both files, reading the label the paint pass already baked. `v_world` stays
+a **true** world value even while the rasterised depth is faked, so the
+distance in B never lies; the label in G needs no such care, since it rides
+the vertex attribute straight through regardless of what DEPTH claims.
 
 ### The perceptual ladder is draw order
 Both skins stay in the **opaque** pass (only opaque surfaces reach the
@@ -130,19 +147,68 @@ Everything the player sees comes from two ingredients plus a mood layer.
 Five taps of the screen texture (centre + 4 neighbours):
 
 ```glsl
+uniform sampler2D screen_tex : hint_screen_texture, filter_nearest;
+...
 lap  = |c_l.b + c_r.b + c_u.b + c_d.b - 4*c_c.b|   // SILHOUETTES: distance Laplacian
-nrm  = |c_l.g - c_r.g| + |c_u.g - c_d.g|           // CREASES: object-id difference
+nrm  = |c_l.g - c_r.g| + |c_u.g - c_d.g|           // CREASES: per-face LABEL difference
 edge = max(smoothstep(0.012, 0.03, lap),
            smoothstep(0.04,  0.08, nrm))
 reveal = max over the five taps of R
 col    = vec3(edge * reveal)
 ```
 
-**This is the seam law in one line.** Where two objects *interpenetrate*
-there is no depth step, so `lap` has nothing to bite on and the id
-difference in G is the *only* thing that can draw their seam. Two touching
-objects with ids closer than 0.08 draw a weak seam; identical ids draw
-none at all and the pair melts into one shape.
+**`filter_nearest` on `screen_tex` is load-bearing, not decorative.** The
+data pass writes flat per-face labels with a hard step at every real seam.
+A bilinear tap landing at an unlucky sub-pixel phase would blend two
+neighbouring labels together, halving a genuine `MIN_SEP` (0.08) diff onto
+a value the `smoothstep(0.04, 0.08, nrm)` knee never crosses — the seam the
+label law exists to draw would vanish exactly where a wave revealed it.
+Never remove it; `shader_contract_test.gd` pins the declaration as source
+text.
+
+### The superface law, at the shader
+
+**This is the seam law in one line, and it changed shape on 2026-08-12.**
+Before the superface campaign, G carried a flat per-*instance* object id
+and the id budget was hand-managed per object
+(`rust/src/oid_palette.rs`, now retired to its two surviving primitives).
+Now G carries a per-*vertex* **superface label**, baked once at derive time
+by `render::paint` from the merge law in `render::superface` and
+`render::labels` — and the shader line above is unchanged, because the
+whole point of moving the law upstream was that the hearing pass never has
+to know the difference:
+
+- **Merge** (two faces share ONE label, bit-for-bit): same axis, same
+  outward-facing direction, planes coplanar within `COPLANAR_EPS` (`2e-3`,
+  `render/superface.rs`) and their tangent rectangles overlapping by more
+  than `PATCH_EPS` (`1e-3`). A junction cap merging into its partner's
+  flank, a bookcase back merging into its sides' rear plane — flush,
+  continuing surfaces melt into one silhouette, `nrm == 0` exactly, no
+  seam, by construction rather than by luck.
+- **Bends and steps still draw**: a room corner, a shelf edge, a crate's
+  pierce line into a wall — anywhere the merged surface genuinely turns,
+  the two faces are NOT merge candidates (different facing direction, or
+  not coplanar), so they take labels at least `MIN_SEP` = 0.08 apart
+  (`render/labels.rs`) and the crease draws at full strength off the same
+  `smoothstep` knee as before.
+- **Singletons** (a solid that overlaps nothing) keep one label across
+  every face — one silhouette, no interior lines, the pre-superface look
+  unchanged for the common case.
+- **Creatures and sound sources never merge with the world.** Their labels
+  come from a fixed role table (`render::labels::Role`/`role_label`), not
+  the colouring, so the cat never melts into a wall it brushes and a
+  fan's blades still draw against its own housing.
+
+Labels live in **`[0.15, 0.96]`**, the sRGB-safe band the platform research
+behind the campaign measured directly: below ≈0.027 a value crushes to
+zero on the RGB10_A2 screen texture's round trip, and 0.15 is comfortably
+clear of that floor with margin to spare; 0.96 stays clear of the top.
+Two touching SEPARATE solids still need labels `MIN_SEP` apart exactly as
+the old per-instance protocol required — the difference is where that
+requirement is proven: `rust/src/observe/oids.rs::coplanar_label_faults`
+checks it against the real per-face geometry as a postcondition, not by
+trusting the colouring's intent (see
+[Engineering — Debugging and Observability](Engineering-Debugging-and-Observability)).
 
 ### The x-ray edge clamp
 An x-rayed source's outline must never borrow the brightly-lit wall behind
@@ -183,8 +249,13 @@ wave_mats = [data_mat, source_mat, cane_mat, body_mat, post_mat]
   u_walls, u_wall_count, u_wall_top ← once, from the level
   u_breath, u_grain_t           ← post only
   u_source_floor                ← per SOURCE LIMB, from WaveLevel::tick_sources
-  u_oid                         ← per instance, once, from the level's colouring
 ```
+
+`u_oid` is gone from this ladder — the label reaches G through the mesh's
+own `CUSTOM0` vertex attribute now, baked once at derive time
+(`render::paint`), never pushed as a per-frame or per-instance uniform at
+all. `u_source_floor` and `u_base` are untouched: a different protocol,
+still real uniforms.
 
 Membership in `wave_mats` is literally what makes a skin see the waves.
 `wiring_test.gd` pins the ladder, the priorities and the skin identities.
@@ -192,7 +263,12 @@ Membership in `wave_mats` is literally what makes a skin see the waves.
 ## 6. Adding a skin
 
 If you need a new data-writing skin: include `data_core.gdshaderinc`, set
-`v_world`/`v_nworld` in the vertex stage, pick your standing floor, and add
-the material to `wave_mats`. Do not re-implement the reveal loop, do not
-reimplement the depth hack (it lives once, in the core, and the test asserts
-no other file contains `0.999999` or `POSITION =`).
+`v_world` in the vertex stage and `v_label = CUSTOM0.x` alongside it, pick
+your standing floor, and add the material to `wave_mats`. Do not
+re-implement the reveal loop, do not reimplement the depth hack (it lives
+once, in the core, and the test asserts no other file contains `0.999999`
+or `POSITION =`). If your mesh is built in Rust and must carry real labels
+(not a fixed role constant), it needs `CUSTOM0` painted by
+`render::paint` — a mesh whose `CUSTOM0` was never written reads the
+placeholder ordinal, not a real label, and `props_test.gd`'s
+`is_between(0.15, 0.96)` pin is exactly the check that catches it.
