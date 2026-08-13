@@ -271,10 +271,14 @@ clears `MIN_SEP` against it (`Floor` 0.15 by 0.10, its own `Shell` fascia
 by 0.28, the whole world palette by 0.20 or more), and the web build's G
 channel round-trips linearly enough that the 0.10 gap arrives as ≈0.094
 and still saturates the crease. Placeholder ORDINALS do come closer —
-ordinal 0 is `0.0` — but a mesh only wears those before a derive has
-painted it: in the editor, or on a solid the derive refused out loud. It is also the last of its kind: 0.10 is the smallest margin
-in this table, and a second label down here would have nothing to separate
-from `Case` against. Put new labels in the band. Every role class is an
+ordinal 0 is `0.0` — but a mesh wears those only until a derive paints it,
+which covers any unpainted mesh: in the editor, on a solid the derive
+refused out loud, and on one added under the level after `_ready`, since
+`derive` runs from `ready` alone and there is no re-derive hook.
+
+`Case` is also the last of its kind: 0.10 is the smallest margin in this
+table, and a second label down here would have nothing to separate from
+`Case` against. Put new labels in the band. Every role class is an
 **anchor**: excluded from the colouring entirely, its label given
 directly, and every OTHER class it touches banned from any palette slot
 within `MIN_SEP` of it — a wall touching a source is banned from the

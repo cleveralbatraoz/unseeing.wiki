@@ -210,9 +210,12 @@ no sRGB encode visible end to end (the numbers are on
 [Build, Test, Deploy](Engineering-Build-Test-Deploy)). The two stories are
 not reconciled: the research may have measured the desktop path, a
 different point in the chain, or both, and nobody has re-measured desktop
-since. The band stands either way — it is a normative rule with margin
-under every transfer model — but do not cite the ≈0.027 figure as a
-platform fact without re-deriving it.
+since. The band stands either way — it has margin under both models this
+page describes — but do not cite the ≈0.027 figure as a platform fact
+without re-deriving it. (A third model, a decode-on-read that COMPRESSED
+the low end, is ruled out by something simpler than the band: adjacent
+palette entries 0.25 and 0.34 would arrive 0.045 apart, under the 0.08
+crease knee, and the shipped game would draw no creases at all.)
 
 **One label ships below the band, and exactly one**: `Role::Case` at 0.05,
 the radio chassis, grandfathered from before the campaign. It is safe
@@ -220,11 +223,12 @@ where it stands rather than tolerated — every label a derive can hand out
 clears `MIN_SEP` against it (`Floor` 0.15 by 0.10, its own `Shell` fascia
 by 0.28, the whole world palette by 0.20 or more), and the web build's G
 channel round-trips linearly enough that the 0.10 gap arrives as ≈0.094
-and still saturates the crease. The only values that come CLOSER are
-placeholder ordinals rather than labels — ordinal 0 is `0.0`, worn by a
-mesh in the editor (where `derive` returns before painting) and by a solid
-the derive refused out loud. `Case` is the last of its kind: put new
-labels in the band.
+and still saturates the crease. What comes CLOSER is never a label but a
+placeholder ordinal — ordinal 0 is `0.0` — worn by ANY mesh a derive has
+not painted: in the editor (where `derive` returns before painting), on a
+solid the derive refused out loud, and on one added under the level after
+`_ready`, since `derive` runs only from `ready` and nothing repaints
+later. `Case` is the last of its kind: put new labels in the band.
 
 Two touching SEPARATE solids still need labels `MIN_SEP` apart exactly as
 the old per-instance protocol required.
