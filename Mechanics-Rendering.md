@@ -203,11 +203,31 @@ Labels live in **`[0.15, 0.96]`**, the sRGB-safe band the platform research
 behind the campaign measured directly: below ≈0.027 a value crushes to
 zero on the RGB10_A2 screen texture's round trip, and 0.15 is comfortably
 clear of that floor with margin to spare; 0.96 stays clear of the top.
+**One label ships below the band, and exactly one**: `Role::Case` at 0.05,
+the radio chassis, grandfathered from before the campaign. It is safe
+where it stands rather than tolerated — every label it can meet clears
+`MIN_SEP` (`Floor` 0.15 by 0.10, its own `Shell` fascia by 0.28, the whole
+world palette by 0.20 or more), and the web build's G channel round-trips
+linearly enough that the 0.10 gap arrives as ≈0.094 and still saturates
+the crease. It is the last of its kind: put new labels in the band.
 Two touching SEPARATE solids still need labels `MIN_SEP` apart exactly as
-the old per-instance protocol required — the difference is where that
-requirement is proven: `rust/src/observe/oids.rs::coplanar_label_faults`
-checks it against the real per-face geometry as a postcondition, not by
-trusting the colouring's intent (see
+the old per-instance protocol required.
+
+Where that is proven is worth stating precisely, because the obvious
+answer is wrong. `rust/src/observe/oids.rs::coplanar_label_faults` looks
+like the check and is not: fed the level's own face census — the only way
+anything calls it — the merge law and the census share one predicate and
+one labels array, so a merge candidate reads the same array element twice
+and `faults` is empty for any level, any geometry, any bug. It reports the
+design's *impossible by construction* goal back at you, which is worth
+having, but it reads no mesh and it cannot fail on a bad bake. The BAKE is
+pinned by the tests that read real `ARRAY_CUSTOM0` bytes off the shipped
+meshes and locate faces geometrically —
+`map_test.gd::test_a_junction_style_pair_merges_its_cap_and_separates_its_corner`,
+`map_test.gd::test_shipped_walls_clear_the_floor_and_ceiling_labels`, and
+`map_test.gd::test_shipped_touching_boxes_draw_their_seam`, which compares
+every distinct label of one touching solid against every distinct label of
+the other (see
 [Engineering — Debugging and Observability](Engineering-Debugging-and-Observability)).
 
 ### The x-ray edge clamp

@@ -88,8 +88,10 @@ rust/src/
     evict.rs         which slot the next sound would claim, and by which rule
     ray.rs           explain_ray — per-wall occlusion detail (see the caveat
                      on Debugging and Observability: it is NOT a shader oracle)
-    oids.rs          explain_oids's two censuses: the real per-face
-                     coplanar_label_faults postcondition, and the older
+    oids.rs          explain_oids's two censuses: the per-face
+                     coplanar_label_faults postcondition (a statement over
+                     the class graph — it cannot fail; the bake is pinned
+                     by the mesh-reading map tests) and the older
                      solid-granularity touch graph it sits beside
     reflect.rs       explain_reflection — the fan, accounted for ray by ray
   nodes/

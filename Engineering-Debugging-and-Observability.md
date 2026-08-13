@@ -324,10 +324,21 @@ last `paint_labels()` derive produced, no second computation:
 - `faults`: the postcondition itself — `{"name_a", "name_b", "label_a",
   "label_b"}` per pair `render::superface::is_merge_candidate` calls a
   merge candidate (same-facing, coplanar, genuinely overlapping) whose
-  labels are NOT `.to_bits()`-identical. Expected empty on any healthy
-  level; `test_shipped_level_has_no_label_faults`
-  (`game/tests/map_test.gd`) pins `faults == []` on the shipped map as the
-  standing invariant. This is the direct descendant of the pre-superface
+  labels are NOT `.to_bits()`-identical.
+  **Know what it can and cannot report.** Reading the level's own face
+  census — the only way anything calls it — the merge law and this census
+  share one predicate and one labels array, so a merge candidate reads the
+  same array element twice and `faults` is empty for any level, any
+  geometry, any bug. It is the design's *impossible by construction* goal
+  reported back, useful as a statement of intent and as a refusal channel
+  (a census that cannot run answers `unavailable`, never an empty list),
+  but it touches no mesh bytes and cannot go red on a bad bake. The bake is
+  pinned by the shipped-map cases that read real `ARRAY_CUSTOM0` and locate
+  faces geometrically:
+  `test_a_junction_style_pair_merges_its_cap_and_separates_its_corner`,
+  `test_shipped_walls_clear_the_floor_and_ceiling_labels` and
+  `test_shipped_touching_boxes_draw_their_seam` (all `map_test.gd`).
+  This is the direct descendant of the pre-superface
   `coplanar_fights`/`EyeBand` census that used to live in
   `rust/src/observe/oids.rs` — that machinery (the eye-height gate, the
   walk-bob-widened gaze, the `CREASE_FLOOR` fade) is GONE outright, because
@@ -337,8 +348,9 @@ last `paint_labels()` derive produced, no second computation:
 
 **`pairs`, `violations`, `oids`, `names` and `min_sep`** are the OLD surface
 and are byte-for-byte unchanged (`WaveLevel::oid_census`, formerly named
-`assign_oids`, still the source; `min_sep` is still `oid_palette::MIN_SEP`
-= 0.08). They still answer their question correctly for what they were
+`assign_oids`, still the source; `min_sep` is `render::labels::MIN_SEP`
+= 0.08 — the crate's ONE definition now that `oid_palette`'s duplicate
+copy is gone). They still answer their question correctly for what they were
 always scoped to — two SEPARATE solids that never coplanar-merged — but
 read every touching pair the census reports, merged or not, with no
 merge-aware filtering. Each entry's `oid`/`draws` is `mesh_first_label`'s
@@ -350,18 +362,26 @@ only its own first face's class, never the partner's it fused with. A
 genuinely merged pair (BorderNorth/DividerNorth) is therefore checked here
 exactly like any other touching pair, and today it happens to read clean
 only because neither wall's ordinal-0 face is the one that actually
-merged — an **open fragility**, not a property this code enforces
-(`rust/src/nodes/level.rs::oid_census`'s own doc comment states this
-plainly; do not trust `pairs`/`violations` to catch a merge-side regression
-the way `faults` does).
+merged — an **open fragility**, not a property this code enforces. It is
+measured, not theorised: point `mesh_first_label` at ordinal 3 instead of 0
+and this census reports eighteen false violations across the shipped wall
+network. The shipped-map SEAM PIN no longer rides on it (it moved to
+per-face labels in `map_test.gd::test_shipped_touching_boxes_draw_their_seam`),
+but `observer_test.gd::test_the_shipped_level_has_no_object_id_violations`
+still exercises this census and inherits the fragility, which its own doc
+comment now states. Do not trust `pairs`/`violations` to answer a
+merge-side question.
 
 **`HeroBody` is not in either census and cannot be**: it is a child of the
 composition root, not of the level, so the level's own walk never sees it.
 
-`faults == []` is now the observable that answers "why did that seam
-disappear or z-fight" without a single pixel, at the granularity the law
-actually operates on; `pairs`/`violations` remain useful for "are these two
-NAMED solids separated enough", which is a different, coarser question.
+`superfaces` is the observable that actually answers "why did that seam
+disappear" without a single pixel: it says, per class, which solids the
+merge law fused — so a seam that vanished is either a class two solids
+share (a melt, intended or not) or a colouring that put two classes too
+close. `faults == []` states the invariant that makes the first case safe;
+`pairs`/`violations` remain useful for "are these two NAMED solids
+separated enough", which is a different, coarser question.
 
 **`explain_eviction(now: float) -> Dictionary`** — which slot the next sound
 would claim and by which of the four rules. Eviction happens between frames

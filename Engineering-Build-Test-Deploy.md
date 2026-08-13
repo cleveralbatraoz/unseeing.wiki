@@ -175,11 +175,35 @@ or read the shared surface by name (`source.get("data_mat")`).
 - **Browser smoke** (`test/`) — headless-Chrome DevTools probes against the
   real web export. This is the **only** place every shader in the game
   actually compiles and executes (SwiftShader, via
-  `--enable-unsafe-swiftshader`), but all it asserts is that the loader
-  overlay went away and that at least 40 pixels are brighter than 24 (the
-  probe fails on `lit < 40`, so exactly 40 passes). It
-  catches "wasm builds fine, renders nothing"; it says nothing about whether
-  what rendered is right.
+  `--enable-unsafe-swiftshader`). Three assertions, in order:
+  1. the loader overlay went away and at least 40 pixels are brighter than
+     24 (the probe fails on `lit < 40`, so exactly 40 passes) — the
+     "wasm builds fine, renders nothing" catch;
+  2. the second capture, taken after reloading with `&gprobe` (which tells
+     `main.gd` to hide its post quad), really IS the data pass and not the
+     composite. `hearing_post.gdshader` builds every pixel from
+     `vec3(scalar)` terms, so R and G are equal in every composited pixel;
+     `pack_data` writes reveal into R and the label into G, so they differ.
+     The gate demands at least one non-black pixel in eight with `g != r`.
+     Measured on this gate: the data pass splits 47%–99.9%, the composite
+     exactly 0 of 21365. Without it, a broken `?gprobe` hide would
+     screenshot the composite and pass — the composite's void term lights
+     every pixel, so the G-level count below is guaranteed to succeed there;
+  3. that G carries more than one quantized level, which is the only
+     outside-the-engine proof that `CUSTOM0` binds to G on wasm at all.
+
+  It still says nothing about whether what rendered is *right*. One useful
+  by-product of (2): the G bytes it reads back show the channel round-trips
+  essentially linearly on the web path — 0.25 → byte 64, 0.33 → 84,
+  0.34 → 87, 0.43 → 110, 0.90 → 229, i.e. `byte ≈ 255 × label` within a
+  byte, with no sRGB encode visible end to end.
+
+  `web_probe.py`'s own `decode_png` has a `--selftest` preflight (14 cases,
+  run before Chrome is paid for): every filter type, both row edges, the
+  Paeth branch table, and — the combination real captures hit — Average and
+  Paeth at THREE channels, where the neighbour is `channels` bytes back
+  rather than one. Every expected byte is hand-derived from the spec
+  recurrence, never from `decode_png`.
 - **Visual** — movie-maker frame rendering (`godot --write-movie`, under
   `caffeinate -dis` on macOS).
 

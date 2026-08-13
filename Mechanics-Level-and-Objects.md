@@ -92,6 +92,32 @@ Where a wall **discards** its scale, a prop **absorbs** it — a wall's length
 feeds an occluding centerline and is physics, a prop's extent is free. Both
 leave the S key meaning nothing, and both warn naming the node.
 
+- **A resize keeps the labels the derive already baked.** Under the old
+  protocol the id lived in a per-instance uniform and survived a rebuilt
+  mesh for free; the label lives IN the mesh now (`CUSTOM0`), and every
+  resize path rewrites that surface. So
+  `render::paint::resize_box_surface` and `resize_triangle_surface` carry
+  the existing `CUSTOM0` across instead of rewriting it with the builder's
+  placeholder ordinals — positionally, which is sound because every resize
+  here is shape-preserving in its vertex list (a box is always
+  `FACE_ORDER`'s six quads = 24 vertices, a column always
+  `COLUMN_SEGMENTS × 12`, a wedge always its eight triangles: the knobs
+  move where vertices are, never how many). Without it a knob dragged
+  after `_ready` handed the shader raw `1.0 … 5.0` where a label belongs,
+  creasing every internal face boundary. It carries the labels; it does
+  **not** re-derive them — the superface partition is a level-wide
+  decision taken once, and a solid resized afterwards may genuinely belong
+  in a different cluster.
+- **A degenerate solid is refused by name, and left alone.** A box with a
+  zero extent folds four of its six faces away (`face_from_poly` refuses a
+  collapsed polygon) and a column with a zero radius has no rim area at
+  all (`column_faces` refuses it the same way). Either way the solid
+  contributes fewer faces than `render::paint::face_count` promises
+  ordinals for, so `WaveLevel::paint_labels` refuses that ONE solid out
+  loud, naming it, and skips its bake entirely — the mesh keeps the
+  placeholder ordinals its builder wrote rather than being flattened to
+  `0.0`, and every healthy solid in the same derive still paints.
+
 ### The wall is the only special one
 A wall **occludes**, so its geometry is physics. The axis law is enforced in
 `_ready`, in **world space**: whatever rotation reaches the node — its own or
@@ -161,15 +187,21 @@ dropping a node under the level is enough.
 **This section describes the law the 2026-08-12 superface campaign
 replaced the object-id budget with.** The G channel is still one number in
 `[0.15, 0.96]` (the sRGB-safe band; a value below ≈0.027 crushes to zero on
-the round trip, so 0.15 keeps real margin) and every FACE has to fit in it
+the round trip, so 0.15 keeps real margin — with the one grandfathered
+`Case` exception below) and every FACE has to fit in it
 — the unit changed from *object* to *face*, which is the whole reason a
 wall corner can draw a crease while its own flush cap melts into the next
 wall.
 
-At derive, every painted solid contributes its **faces** (`render::faces`
-— a box 6, a wedge 5, a column 3: two rims and the curved side as one
-face, a slab 6). `render::superface::superfaces` decides which faces share
-one label:
+At derive, every painted solid contributes its **faces** — the planar ones
+`render::faces` emits: a box 6, a wedge 5, a slab 6, and a column **2**,
+its two flat rims. A column's curved side has no plane at all, so
+`render::faces` emits nothing for it: it never enters the face census and
+can never be a merge candidate, which is exactly the property the merge
+law leans on. The *3* a column's mesh carries in CUSTOM0 is
+`render::paint::face_count`'s ordinal count, not a face count — the flank
+still needs its own ordinal so it never shares a vertex with a rim.
+`render::superface::superfaces` decides which faces share one label:
 
 - **Merge**: same axis, same outward-facing direction (min-with-min or
   max-with-max), planes coplanar within `COPLANAR_EPS` (`2e-3`) with
@@ -188,6 +220,15 @@ one label:
   applied with no cluster scoping demanded six mutually-disjoint labels
   for any two ordinary touching solids, since a box's own face graph is
   3-chromatic per side.
+- **A column's FLANK gets its class afterwards**, in
+  `render::paint::add_flank_classes`, because the merge law above has no
+  polygon to give it. Two branches: a SINGLETON column's flank *aliases*
+  the class its own rims already collapsed to, so the barrel wears one
+  uniform label rim to side; a column in a MULTI-MEMBER cluster gets a
+  fresh class of its own, permanently separated from its own rims, from
+  every touching solid's classes, and from any other column flank it
+  touches. Without it a column standing flush on the floor would draw its
+  rim's label straight onto its side.
 
 `render::labels::Role`/`role_label` is the one fixed table every creature
 and source's own limbs read at build time (`render/labels.rs`), replacing
@@ -211,17 +252,30 @@ the id constants that used to live scattered across `nodes/radio.rs`,
 ```
 
 `Case` (0.05) is grandfathered below the 0.15 comfort line — the radio
-chassis's pre-existing value, unmoved because moving it was out of scope
-for the campaign, not because 0.05 is a good one. Every role class is an
+chassis's pre-existing value, unmoved by the campaign. It is safe where it
+stands, and derived rather than assumed: every label it can meet clears
+`MIN_SEP` (`Floor` 0.15 by 0.10, its own `Shell` fascia by 0.28, the whole
+world palette by 0.20 or more), and the web build's G channel round-trips
+linearly enough that the 0.10 gap arrives as ≈0.094 and still saturates
+the crease. It is also the last of its kind: 0.10 is the smallest margin
+in this table, and a second label down here would have nothing to separate
+from `Case` against. Put new labels in the band. Every role class is an
 **anchor**: excluded from the colouring entirely, its label given
 directly, and every OTHER class it touches banned from any palette slot
 within `MIN_SEP` of it — a wall touching a source is banned from the
 slots near that source's role labels and takes another from the world
 palette (`WORLD_OIDS`, `[0.25, 0.34, 0.43, 0.52, 0.61]`, `nodes/level.rs`,
 unchanged from before the campaign), while walls elsewhere keep all five.
-**Creatures and sources never merge with the world or each other**: their
-geometry is curved/limb-built, so no same-facing flat-face contact with
-the world exists and no merge candidate ever reopens there. Slabs are
+**Creatures and sources never merge with the world or each other**, and
+the reason is census exclusion, not geometry: they never enter
+`WaveLevel::paint_entries` at all, so no face of theirs is ever offered to
+the merge law and no merge edge can form. Do not read the guarantee as
+"their shapes are curved" — the radio's chassis and the fan's motor
+housing and blades are plain six-flat-face boxes, and a boxy source pushed
+flush against a wall would present exactly the same-facing coplanar
+contact the merge law fuses, if it were ever asked. It is not asked. They
+participate only as **anchors**, whose labels ban nearby palette slots for
+whatever their swept box touches. Slabs are
 anchors too — `Floor` at 0.15, `Ceiling` at 0.90 — because walls ABUT them
 (opposite-facing contact, never a merge candidate), so the wall–floor and
 wall–ceiling seams keep drawing exactly as before.
@@ -234,16 +288,19 @@ walks every non-wall solid sharing a cluster with any wall and logs, by
 name, that its faces now take the wall's labels and its pierce lines draw.
 Prop–prop merges stay silent; only a wall cluster warns.
 
-### KNOWN_MERGES — the two lawful, silent exceptions
+### MERGING_PROPS — the lawful, silent prop merges
 Two prop-prop merges are real, verified, and deliberately unwarned:
 `ShelfSideA`/`ShelfSideB` merging into `ShelfBack`, and `RackSideA`/
 `RackSideB` merging into `RackBack` — two bookcase assemblies whose sides
 are flush with their own backs by authored design, not an accident a
-designer needs to hear about. `game/tests/map_test.gd`'s `KNOWN_MERGES`
-names these four pairs explicitly as the ONLY solids the shipped map's
-`mesh_first_label`-bridged ground-truth check treats as an intentional
-merge rather than a violation — anything else that reads as merged and is
-not on this list is a bug, not a feature.
+designer needs to hear about. `game/tests/map_test.gd`'s `MERGING_PROPS`
+names those six solids as the ONLY non-wall solids on the shipped map
+allowed to share a superface class with anything
+(`test_only_the_named_props_melt_into_a_neighbour`); a seventh prop that
+melted into a neighbour is a bug, not a feature. Walls are absent from the
+list on purpose — the 17-wall network merging into one drawn structure is
+the campaign's whole point, and a non-wall solid that joins a WALL cluster
+is caught by the derive-time warning above rather than by this list.
 
 ### The colouring
 `render::labels::assign(sf, anchors, palette)`:
@@ -308,14 +365,17 @@ root, so these hold however it is edited:
 - the spawn is inside the bounds; the demo tap sits on the dividing wall's
   face;
 - the census: 19 walls, 72/27/7 props by shape;
-- **`faults == []`** — the real per-face postcondition
-  (`test_shipped_level_has_no_label_faults`): zero same-facing coplanar
-  overlapping face pairs with unequal labels, on any plane, checked
-  through `explain_oids`'s `faults` key (see
-  [Engineering — Debugging and Observability](Engineering-Debugging-and-Observability)).
-  This is the standing invariant the old solid-granularity seam law used to
-  approximate, now enforced by construction rather than by a census that
-  could only see solids, not faces;
+- **the seam law, per face** (`test_shipped_touching_boxes_draw_their_seam`):
+  every distinct label one touching solid carries, against every distinct
+  label the other carries, at least `MIN_SEP` apart — unless the merge law
+  itself fused them, which the test reads off `explain_oids`' `superfaces`
+  rather than from a hand-kept list. Nothing here depends on which face is
+  ordinal 0;
+- **`faults == []`** (`test_shipped_level_has_no_label_faults`): the
+  merge law's own postcondition over the class graph, reported back. It
+  cannot fail by construction and is not what pins the bake — see
+  [Engineering — Debugging and Observability](Engineering-Debugging-and-Observability)
+  for exactly what it does and does not prove;
 - **`starved == 0`** — the colouring never fell back to an unsatisfiable
   class (`test_shipped_level_derives_with_no_starved_classes`);
 - **the wall junction merges its cap and separates its corner** — a live
