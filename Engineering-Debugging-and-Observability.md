@@ -1449,5 +1449,10 @@ session tell the two apart.
   budget `explain_oids` checks against.
 - **[Build, Test, Deploy](Engineering-Build-Test-Deploy)** — the gate this
   layer's suites and both probes run in, and the two ways its output lies.
+- **[Research — the debug layer's first real battle](Research-Debug-Layer-Battle-Test)**
+  — what this layer actually did across the issue #14 root cause and the
+  superface rewrite: where it beat a frame outright, the four times someone
+  reached for pixels anyway, and why a postcondition computed from the data
+  structure the law wrote proves less than its name suggests.
 - **[Overview](Mechanics-Overview)** — if you arrived here first, start
   there instead.

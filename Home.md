@@ -71,6 +71,15 @@ what. Every page names the file that is the source of truth for each claim.
   re-simulation) shaped the reproduction-loop and pixel-oracle specs.
   *(2026-08-11)*
 
+- **[Research Debug Layer Battle Test](Research-Debug-Layer-Battle-Test)** —
+  the layer's first real fight: the issue #14 root cause and the superface
+  rewrite. Verdict: it wins outright on relational questions (a rendering
+  artifact root-caused with zero pixels, two proposed fixes killed without a
+  GPU) and is blind on whether the truth it reports ever reached the screen —
+  including a standing invariant that turned out to read the array the law
+  itself wrote. Every pixel probe the campaign needed was built by hand and
+  committed as a gate zero times. *(2026-08-13)*
+
 ## Method
 
 The mechanics pages are written from the shipped code and are kept current
