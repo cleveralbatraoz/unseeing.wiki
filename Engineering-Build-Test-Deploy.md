@@ -196,7 +196,10 @@ or read the shared surface by name (`source.get("data_mat")`).
   by-product of (2): the G bytes it reads back show the channel round-trips
   essentially linearly on the web path — 0.25 → byte 64, 0.33 → 84,
   0.34 → 87, 0.43 → 110, 0.90 → 229, i.e. `byte ≈ 255 × label` within a
-  byte, with no sRGB encode visible end to end.
+  byte, with no sRGB encode visible end to end. That sits awkwardly beside
+  the label band's stated rationale on
+  [Rendering](Mechanics-Rendering) — an sRGB round trip that crushes below
+  ≈0.027 — and the two are not reconciled; see the note there.
 
   `web_probe.py`'s own `decode_png` has a `--selftest` preflight (14 cases,
   run before Chrome is paid for): every filter type, both row edges, the

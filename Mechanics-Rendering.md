@@ -203,13 +203,29 @@ Labels live in **`[0.15, 0.96]`**, the sRGB-safe band the platform research
 behind the campaign measured directly: below ≈0.027 a value crushes to
 zero on the RGB10_A2 screen texture's round trip, and 0.15 is comfortably
 clear of that floor with margin to spare; 0.96 stays clear of the top.
+**That rationale has an open question against it.** The browser smoke
+gate's own G readback, taken through the real web export, shows the
+channel arriving at the screenshot LINEARLY — `byte ≈ 255 × label`, with
+no sRGB encode visible end to end (the numbers are on
+[Build, Test, Deploy](Engineering-Build-Test-Deploy)). The two stories are
+not reconciled: the research may have measured the desktop path, a
+different point in the chain, or both, and nobody has re-measured desktop
+since. The band stands either way — it is a normative rule with margin
+under every transfer model — but do not cite the ≈0.027 figure as a
+platform fact without re-deriving it.
+
 **One label ships below the band, and exactly one**: `Role::Case` at 0.05,
 the radio chassis, grandfathered from before the campaign. It is safe
-where it stands rather than tolerated — every label it can meet clears
-`MIN_SEP` (`Floor` 0.15 by 0.10, its own `Shell` fascia by 0.28, the whole
-world palette by 0.20 or more), and the web build's G channel round-trips
-linearly enough that the 0.10 gap arrives as ≈0.094 and still saturates
-the crease. It is the last of its kind: put new labels in the band.
+where it stands rather than tolerated — every label a derive can hand out
+clears `MIN_SEP` against it (`Floor` 0.15 by 0.10, its own `Shell` fascia
+by 0.28, the whole world palette by 0.20 or more), and the web build's G
+channel round-trips linearly enough that the 0.10 gap arrives as ≈0.094
+and still saturates the crease. The only values that come CLOSER are
+placeholder ordinals rather than labels — ordinal 0 is `0.0`, worn by a
+mesh in the editor (where `derive` returns before painting) and by a solid
+the derive refused out loud. `Case` is the last of its kind: put new
+labels in the band.
+
 Two touching SEPARATE solids still need labels `MIN_SEP` apart exactly as
 the old per-instance protocol required.
 

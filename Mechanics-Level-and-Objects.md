@@ -95,14 +95,27 @@ leave the S key meaning nothing, and both warn naming the node.
 - **A resize keeps the labels the derive already baked.** Under the old
   protocol the id lived in a per-instance uniform and survived a rebuilt
   mesh for free; the label lives IN the mesh now (`CUSTOM0`), and every
-  resize path rewrites that surface. So
-  `render::paint::resize_box_surface` and `resize_triangle_surface` carry
-  the existing `CUSTOM0` across instead of rewriting it with the builder's
-  placeholder ordinals — positionally, which is sound because every resize
-  here is shape-preserving in its vertex list (a box is always
-  `FACE_ORDER`'s six quads = 24 vertices, a column always
-  `COLUMN_SEGMENTS × 12`, a wedge always its eight triangles: the knobs
-  move where vertices are, never how many). Without it a knob dragged
+  resize path rewrites that surface. So `render::paint::resize_box_surface`
+  and `resize_triangle_surface_preserving_labels` carry the existing
+  `CUSTOM0` across instead of rewriting it with the builder's placeholder
+  ordinals — positionally, which is sound because every resize here is
+  shape-preserving in its vertex list (a box is always `FACE_ORDER`'s six
+  quads = 24 vertices, a column always `COLUMN_SEGMENTS × 12`, a wedge
+  always its eight triangles: the knobs move where vertices are, never how
+  many).
+
+  **The carry is scoped to static solids, and the scoping is the point.**
+  The triangle path has TWO entry points: the preserving one above, whose
+  only callers are the column and the wedge, and a plain
+  `resize_triangle_surface` that writes the caller's labels straight
+  through. Everything rebuilt per frame — the hero's cane and body, the
+  cat's whole mesh — and every sound-source limb takes the plain one. They
+  choose their own (constant `role_label`) label every call, so there is
+  nothing to carry; carrying would cost a full `surface_get_arrays` engine
+  round trip per frame over ~8.8k vertices, and would silently freeze the
+  first build's labels the day one of them varied its label at runtime,
+  since their tessellations are fixed-resolution and the length always
+  matches. Without it a knob dragged
   after `_ready` handed the shader raw `1.0 … 5.0` where a label belongs,
   creasing every internal face boundary. It carries the labels; it does
   **not** re-derive them — the superface partition is a level-wide
@@ -253,11 +266,13 @@ the id constants that used to live scattered across `nodes/radio.rs`,
 
 `Case` (0.05) is grandfathered below the 0.15 comfort line — the radio
 chassis's pre-existing value, unmoved by the campaign. It is safe where it
-stands, and derived rather than assumed: every label it can meet clears
-`MIN_SEP` (`Floor` 0.15 by 0.10, its own `Shell` fascia by 0.28, the whole
-world palette by 0.20 or more), and the web build's G channel round-trips
-linearly enough that the 0.10 gap arrives as ≈0.094 and still saturates
-the crease. It is also the last of its kind: 0.10 is the smallest margin
+stands, and derived rather than assumed: every label a derive can hand out
+clears `MIN_SEP` against it (`Floor` 0.15 by 0.10, its own `Shell` fascia
+by 0.28, the whole world palette by 0.20 or more), and the web build's G
+channel round-trips linearly enough that the 0.10 gap arrives as ≈0.094
+and still saturates the crease. Placeholder ORDINALS do come closer —
+ordinal 0 is `0.0` — but a mesh only wears those before a derive has
+painted it: in the editor, or on a solid the derive refused out loud. It is also the last of its kind: 0.10 is the smallest margin
 in this table, and a second label down here would have nothing to separate
 from `Case` against. Put new labels in the band. Every role class is an
 **anchor**: excluded from the colouring entirely, its label given
