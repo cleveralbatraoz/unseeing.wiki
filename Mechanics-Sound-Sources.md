@@ -1,9 +1,17 @@
 # Mechanics — Sound Sources
 
 A **sound source** is a thing in the world that makes noise the hero did not
-make: the fan, the radio, whatever comes next. They are the only sounds that
-survive a wall, which makes them the hero's landmarks — you find a room by
-feeling what is in it from outside.
+make: the fan, the radio, whatever comes next. Unlike the hero's own taps,
+echoes and footsteps, a source is *always felt* by its standing SILHOUETTE —
+even through a wall, dimmed but never erased (`SOURCE_THROUGH`, §6 below) —
+which is what makes them the hero's landmarks: you can find a room's shape
+before you can hear what is happening in it. Its WAVE, though, obeys the
+same wall law as every other sound in the game
+([Waves §4](Mechanics-Waves)): full reveal with a clear line from source to
+lit point, nothing at all once a wall stands between them. A source in
+another room is therefore **visible but silent** — you hear it only once you
+share its room or stand at a doorway that still gives it a clear line to
+you.
 
 Sources of truth: `rust/src/sound_source.rs` (the laws, pure),
 `rust/src/nodes/source.rs` (the abstraction, engine boundary),
@@ -230,6 +238,11 @@ and echo rays strike the fan where it actually points.
 - **`tick_sources` clones its handles** before iterating, because the muffle
   reads the level's wall table while the sources are being driven and the
   two must not borrow the level at once.
-- Kind 3 is shared by every source. Per-source wall transmission would need
-  a new kind digit and a per-kind table in both shaders; it was considered
-  and deliberately not taken.
+- Kind 3 is shared by every source, and as of 2026-08-14 it carries **no**
+  wall-transmission privilege at all: `source_reveal_vis`
+  (`game/shaders/data_core.gdshaderinc`) dropped its `typ` parameter
+  entirely, so a source's wave stops at a wall exactly like the hero's own
+  sounds. A per-kind escape hatch (`HUM_THROUGH = 0.55`) existed until then
+  and was deleted outright from every Rust module and shader — see
+  [Waves §4](Mechanics-Waves). A source's standing silhouette is unaffected;
+  that is a different law (§6) and stays as it shipped.

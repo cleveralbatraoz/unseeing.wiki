@@ -105,25 +105,33 @@ attenuation:   1 / (1 + dist² * 0.06)
 flare:         1.3·exp(-ga/0.25) + 0.5·exp(-ga/3.0),  ga = age - dist/speed
 bound  = min(flare,1) * atten * cone * gain * peak
 if (bound <= reveal) continue;                          ← EXACT early-out
-reveal = max(reveal, bound * source_reveal_vis(kind, source, world))
+reveal = max(reveal, bound * source_reveal_vis(source, world))
 ```
 
 **The early-out is exact, and it is the loop's affordability.** The
 accumulator is a `max` and `source_reveal_vis` only ever returns a value in
-[0, 1], so `bound` — computed with that factor at its maximum — is an upper
-bound on the pulse's contribution. A pulse that cannot beat what is already
-accumulated is dropped *before* the per-fragment wall walk. No pixel
-differs; only the cost. It matters most for an **even** source, whose
-sphere passes the cone gate in every direction.
+[0, 1] — now only ever exactly `1.0` or `0.0` — so `bound` — computed with
+that factor at its maximum — is an upper bound on the pulse's contribution.
+A pulse that cannot beat what is already accumulated is dropped *before* the
+per-fragment wall walk. No pixel differs; only the cost. It matters most for
+an **even** source, whose sphere passes the cone gate in every direction.
 
-`source_reveal_vis` is where the wall law lives:
+`source_reveal_vis` is where the wall law lives, and as of 2026-08-14 it
+takes no `kind` at all — `float source_reveal_vis(vec3 src, vec3 world)`:
 
-- a player-made sound (kinds 0, 1, 2) is **cut crisp** at a wall — including
-  echoes, because a reflection is stopped by a wall like any sound; the
-  reflection ray only decides where the echo is *born*;
-- a world source (kind 3) is **muffled**, `HUM_THROUGH^walls`, so a far
-  surface dims instead of turning black against a ring still travelling
-  through the wall.
+- **every** sound is **cut crisp** at a wall, alike — a cane tap, an echo (a
+  reflection is stopped by a wall like any sound; the reflection ray only
+  decides where the echo is *born*), a footstep, and a world source's wave;
+- `1.0` with a clear line from source to lit point, `0.0` the instant one
+  wall stands in the way — a gate, not a fade. `rust/src/sight.rs`'s
+  `reveal_visibility` is the cargo-pinned law this transliterates; see
+  [Waves §4](Mechanics-Waves) for the doorway case and the untouched
+  silhouette law.
+
+Until 2026-08-14 kind 3 (a world source) held a transmission privilege —
+`HUM_THROUGH = 0.55` per wall, applied when `typ > 2.5` — that let its wave
+dim through a wall instead of stopping. That privilege, and the constant,
+are gone from every shader and every Rust module.
 
 The wall count uses `crossings_from`, which skips the wall the source is
 born inside — so a tap struck flush on a wall still lights that wall's own
@@ -264,9 +272,16 @@ This is why tapping the wall in front of a fan does not flare its outline.
 Per pulse, the shader ray-traces the sphere of radius `speed × age`
 analytically (`disc = b² - (oc·oc - r²)`), takes both intersections, and:
 
-- a **player** ring dies at the world (`t >= scene_d`) and never washes an
-  x-rayed source seen through a wall;
-- a **source** wave passes the world muffled by `HUM_THROUGH`;
+- **every** ring dies at the world, whatever kind made it, and none washes
+  an x-rayed source seen through a wall — one rule for all of them,
+  `if (t >= scene_d || seen_walled) { continue; }`. `seen_walled` is not
+  redundant with the depth test: the always-on-top source skins corrupt
+  packed depth at their own pixels, so `scene_d` alone cannot be trusted on
+  a ray that reaches an x-rayed source through a wall. Until 2026-08-14 a
+  source's own shell (`typ > 2.5`) was exempt from `seen_walled` and instead
+  passed the world muffled by `HUM_THROUGH`; both the exemption and the
+  constant are gone, so a source's shell is now barred from crossing a wall
+  exactly as a player ring always was;
 - brightness is limb-darkened into a ring: `grz = 1 - |rd·sn|`, raised to the
   4th power, plus a diffuse `body` term (0.22 for a source, 0.05 otherwise —
   a constant source is a throb the whole room feels, not just a rim);

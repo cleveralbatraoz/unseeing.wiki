@@ -209,6 +209,22 @@ or read the shared surface by name (`source.get("data_mat")`).
   recurrence, never from `decode_png`.
 - **Visual** — movie-maker frame rendering (`godot --write-movie`, under
   `caffeinate -dis` on macOS).
+- **The rendered occlusion probe is the only pixel-reading gate for wall
+  occlusion, and it is not in CI.** Every automated occlusion test asserts
+  either a **crossing count** in Rust (`sight.rs`, `observe/ray.rs`) or a
+  **substring of shader source** (`shader_contract_test.gd`,
+  `data_skins_test.gd`) — neither can see what a fragment shader actually
+  paints. Only `game/tests/probe/occlusion_probe.gd` reads real rendered
+  pixels, and `tools/probe_visibility.sh` deliberately excludes it from
+  every automated run because a headless boot renders nothing to read; it
+  is windowed and must be run by a human. Anyone changing the reveal law
+  (`sight::reveal_visibility` / `source_reveal_vis`) or a shell's wall cut
+  (`hearing_post.gdshader`) must run that probe by hand before trusting the
+  change. The 2026-08-14 walls-stop-source-waves branch is the measured
+  case for why: the fan lit the spawn room straight through the `Divider`
+  wall while every cargo test, every gdUnit4 suite, and `./ci/pipeline.sh`
+  stayed green — only the probe caught it, reading leaks of 0.263 and 0.165
+  (two separate sessions, old law) against 0.000 under the shipped law.
 
 Every behaviour change starts with a test. Each commit is green: the test
 and the code that makes it pass land together.

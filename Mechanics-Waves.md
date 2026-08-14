@@ -64,12 +64,17 @@ because they still compare the f64 shadow.
 
 ## 2. Pulse kinds
 
-| kind | what | fade tail | reveal peak | shell peak | passes walls? |
-|---|---|---|---|---|---|
-| 0 | cane tap | 6.0 s | 1.0 | 0.50 | no — cut crisp |
-| 1 | echo (secondary reflection) | 3.5 s | 0.9 | 0.45 | no — cut crisp |
-| 2 | footstep | 2.5 s | 0.35 | 0.18 | no — cut crisp |
-| 3 | **world source** (fan, radio) | 2.0 s | 0.8 | 0.50 | **yes, muffled** |
+| kind | what | fade tail | reveal peak | shell peak |
+|---|---|---|---|---|
+| 0 | cane tap | 6.0 s | 1.0 | 0.50 |
+| 1 | echo (secondary reflection) | 3.5 s | 0.9 | 0.45 |
+| 2 | footstep | 2.5 s | 0.35 | 0.18 |
+| 3 | **world source** (fan, radio) | 2.0 s | 0.8 | 0.50 |
+
+Every kind stops dead at a wall, alike — see §4. Until 2026-08-14 kind 3
+carried a wall-transmission privilege (`HUM_THROUGH = 0.55`, one wall left
+55% of both the reveal and the shell); that privilege has been deleted
+outright, from every Rust module and every shader.
 
 A slot lives `max_radius / speed` (the ring time) **plus** its kind's fade
 tail. Shorter tails on the recurring kinds keep `PulsePool::live_count` — the
@@ -79,9 +84,15 @@ publishes it as `slot_scan_limit` under a name that cannot be mistaken for
 one, beside a genuine `live_slots`
 (see [Debugging and Observability §3.1](Engineering-Debugging-and-Observability)).
 
-Kind 3 is a *privilege*, and it is the whole reason a blind hero can
-navigate: a standing source is felt from another room. Everything the hero
-themselves makes dies at a wall.
+Kind 3 used to be a *privilege*: a standing source's WAVE was felt from
+another room, muffled through a wall. That privilege is gone — every kind's
+wave dies at a wall exactly alike (§4). What still sets a source apart is a
+different, untouched law: its own standing SILHOUETTE remains visible
+through a wall, dimmed rather than erased (`SOURCE_THROUGH`, see
+[Sound Sources §3, §6](Mechanics-Sound-Sources)). A source in another room
+is therefore visible but silent — you feel its shape before you can hear it,
+and you hear it only once you share its room or stand where a doorway
+carries a clear line to it.
 
 ### Eviction order
 Expired slot → oldest slot of kind ≥ 2 (footsteps and source waves; both
@@ -150,7 +161,10 @@ bytes.
 and two counters built from them:
 
 - `crossings(from, to, …)` — the **camera** occluder. Every wall the line
-  pierces. Used for the source-silhouette muffle and the player-shell cut.
+  pierces. Used for the source-silhouette muffle and every shell's wall cut
+  (`seen_walled` in `hearing_post.gdshader`) — before 2026-08-14 that shell
+  cut applied only to the hero's own rings; a source's shell now obeys the
+  identical rule.
 - `crossings_from(from, to, …)` — the **source** occluder. The same, but
   skipping any wall that `contains` the origin, so a tap struck flush on a
   wall still lights that wall's own near face.
@@ -158,14 +172,60 @@ and two counters built from them:
 The two differ *only* on the birth wall. That asymmetry is deliberate and
 tested.
 
-### Transmission constants
+### The reveal gate
+
+A wall is a **barrier**, not a muffle, to every wave's reveal, whatever kind
+made it. `reveal_visibility(source_crossings: u32) -> f64`
+(`rust/src/sight.rs`) is the pure, cargo-pinned, kind-free law:
+
+```rust
+pub const fn reveal_visibility(source_crossings: u32) -> f64 {
+    if source_crossings == 0 { 1.0 } else { 0.0 }
+}
+```
+
+`1.0` with a clear line from source to lit point, `0.0` the instant any wall
+stands between them — a **gate**, not an exponent, so two walls extinguish
+exactly as one does; there is nothing left to compose. It takes no `kind`
+parameter at all: a cane tap, its echoes, a footstep and a world source's
+wave are all cut crisp alike, and a parameter that could not change the
+answer would be a lie about the function's domain. `source_crossings` comes
+from `crossings_from`, which skips the wall the source is born inside, so a
+sound struck flush on a wall still lights that wall's own near face.
+
+`game/shaders/data_core.gdshaderinc`'s
+`float source_reveal_vis(vec3 src, vec3 world)` is this law's literal GLSL
+transliteration — note it takes no `typ` either — held in step by
+`game/tests/shader_contract_test.gd`.
+
+A source still lights the **next room through a doorway**: reveal has
+always been a straight-line test from source to lit point, never a
+diffusion, so a point reachable only around a corner already received
+nothing before this change, and a doorway (an opening in the wall table)
+still passes the line while a solid wall still blocks it. "Same room or a
+clear line through a doorway" is existing geometry, not new behaviour.
+
+The constant this law replaced, `HUM_THROUGH = 0.55` (formerly declared in
+`pulse_pool.gdshaderinc`, mirrored in `level_plan.rs`), granted kind 3 a
+per-wall survival fraction for both the reveal and the shell in the air. It
+no longer exists in any Rust module or shader file, and
+`RayExplanation::wave_transmission` (`rust/src/observe/ray.rs`, reported by
+`WaveObserver.explain_ray` under the key `"wave_transmission"`) reports the
+gate's answer directly — `1.0` or `0.0`, never a fraction — replacing the
+former `hum_transmission` field.
+
+This gate governs only a wave's **reveal**. A source's own standing
+**silhouette** is a separate, deliberately untouched law:
 
 | constant | value | where | meaning |
 |---|---|---|---|
-| `HUM_THROUGH` | 0.55 | `pulse_pool.gdshaderinc`, mirrored in `level_plan.rs` | how much of a source's WAVE survives one wall — both the shell in the air and the reveal it washes on the far side |
-| `SOURCE_THROUGH` | 0.30 | `rust/src/level_plan.rs` | how much of a source's own SILHOUETTE survives one wall — dimmer than its waves, so a source felt through a wall is a faint ghost |
+| `SOURCE_THROUGH` | 0.30 | `rust/src/level_plan.rs` | how much of a source's own SILHOUETTE survives one wall — dimmer than its waves, so a source felt through a wall is a faint ghost. Composes as `0.30^n` for `n` walls. |
 
-Both compose as `k^n` for `n` walls. Player sounds transmit at 0.
+See [Sound Sources §3, §6](Mechanics-Sound-Sources) for how the silhouette
+law works and stays visible through a wall while the wave it belongs to does
+not. Gating that visible-but-silent silhouette on having once heard the
+source is a separate, already-approved future change — not part of this
+law.
 
 ## 5. Cost model
 

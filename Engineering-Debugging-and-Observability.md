@@ -280,7 +280,7 @@ them mutates anything — see [§7](#7-observation-never-mutates).
 
 **`explain_ray(from: Vector3, to: Vector3) -> Dictionary`** — what the walls
 do to one sight line. Returns `from`, `to`, `wall_top` (`level_plan::WALL_H`
-= 3.0), `camera_crossings`, `source_crossings`, `hum_transmission`,
+= 3.0), `camera_crossings`, `source_crossings`, `wave_transmission`,
 `source_transmission`, and a `walls` array of per-wall verdicts
 (`index`, `name`, `rect`, `crossed`, `contains_origin`). A wall answers by
 the name it has in `game/scenes/level_01.tscn`.
@@ -298,9 +298,14 @@ The two crossing counts differ **only** on the birth wall — the camera
 occluder counts every wall, the source occluder skips the one that contains
 the origin. That asymmetry is the reason a tap struck flush on a wall still
 lights that wall's near face; it is documented on
-[Waves §4](Mechanics-Waves). The transmissions are `HUM_THROUGH^n` and
-`SOURCE_THROUGH^n` for the *respective* counts — `hum_transmission` is keyed
-to `source_crossings`, not to the camera's.
+[Waves §4](Mechanics-Waves). `wave_transmission` is `sight::reveal_visibility`
+applied to `source_crossings` — `1.0` with a clear line, `0.0` behind any
+wall, for every kind alike, never a fraction — while `source_transmission`
+is still `SOURCE_THROUGH^n` keyed to `camera_crossings`. The two answer
+different questions off different occluders and neither composes with the
+other. (Before 2026-08-14 this field was named `hum_transmission` and read
+`HUM_THROUGH^n`; the rename tracks the law's change, not just its name —
+see [Waves §4](Mechanics-Waves).)
 
 **Read [§1](#1-the-one-rule-and-the-one-thing-this-tool-cannot-do) before
 using this for a shader bug.**
