@@ -140,8 +140,8 @@ near face.
 **The cone gate is placed before the wall loop deliberately.** It spares a
 directed source's narrow sweep the per-fragment occlusion work over most of
 the screen. Omnidirectional sounds (every hero sound, and the radio) pay the
-loop wherever their radius reaches, which is correct — those *are* cut or
-muffled at walls.
+loop wherever their radius reaches, which is correct — those *are* cut at
+walls, like every other wave.
 
 ## 4. The hearing pass
 
