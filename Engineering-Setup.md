@@ -105,8 +105,14 @@ tools/run_game.sh -- --headless --quit-after 120   # anything after -- is Godot'
 ```
 
 ```powershell
-.\tools\run_game.cmd -Windowed
+.\tools\run_game.cmd --windowed
 ```
+
+Windows accepts both spellings — `--windowed` and `-Windowed`, `--skip-build`
+and `-SkipBuild`. The .ps1 declares no parameters of its own and parses its
+arguments by hand, because PowerShell resolves a leading `--` the same as `-`:
+a declared `-Scene` parameter swallows `--scene`, and `--scene --demo` then dies
+with "Missing an argument for parameter 'Scene'" before the script runs a line.
 
 It plays the world, never the editor. `--windowed` exists because the project
 boots full screen and Godot's own window flags lose to the project setting; the
