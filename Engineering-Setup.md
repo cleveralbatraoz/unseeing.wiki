@@ -139,6 +139,15 @@ The same script CI and the droplet run. See
 | `deploy.sh` | `cargo-zigbuild`, emsdk, an `ssh` alias `vpn`, a `production` git remote |
 | agent plugins (`tools/setup-agents.sh`) | Python 3, and Claude Code or Codex |
 
+`setup-agents.sh` refuses to run beside a competing Superpowers installation,
+and `--migrate` removes one — but scope decides what counts. A `user`-scoped
+plugin is global and competes. A `local`- or `project`-scoped plugin belongs to
+one checkout: if that checkout is this repository it competes, and if it is
+another project it cannot load here, so it is reported and left alone rather
+than blocking setup or being deleted out from under that project. Each removal
+uses the scope the plugin reports, because `--scope user` against a local
+install is simply refused by the CLI.
+
 None of these are needed to build, author, or play. The web smoke test refuses
 rather than skipping when its browser is missing: it is the only gate that can
 catch "the wasm loads and paints nothing", so `SKIP_SMOKE=1` is the way to
