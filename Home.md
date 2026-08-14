@@ -27,6 +27,10 @@ what. Every page names the file that is the source of truth for each claim.
   four solid shapes, what the level derives from an authored scene, **the
   role/label budget** (the superface merge law and the graph colouring that
   hands labels out), the shipped map, and the authoring recipe.
+- **[Engineering — Setup](Engineering-Setup)** — from a fresh clone to a
+  running world: the four tools and their exact versions, how the pinned Godot
+  is found on any machine, the one bootstrap command, how to play the game, and
+  what each refusal means. *Start here on a new machine.*
 - **[Engineering — Build, Test, Deploy](Engineering-Build-Test-Deploy)** —
   the two toolchains and why, the gate, how to read a failure, vendoring,
   the binary policy, and the deploy traps that have each cost a real deploy.

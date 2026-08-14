@@ -203,13 +203,19 @@ Read in full before adoption. Value to *this* project specifically:
 
 ## 7. Known outstanding violation
 
-Exactly two lines, both inside the deploy gate:
+One line now, inside the deploy gate:
 
-- `test/web_smoke.sh:33` — `sleep 3` for Chrome's DevTools port, and
-  redundant at that: `web_probe.py:20-30` already polls `/json/list` thirty
-  times for the very target it is waiting on.
-- `test/web_probe.py:92` — `time.sleep(wait_s)`, 22 s by default, before
-  evaluating, with no condition behind it.
+- `test/web_probe.py` — `time.sleep(wait_s)`, 22 s by default, before
+  evaluating, with no condition behind it. It bounds how long first paint may
+  take, which is the one thing here that genuinely has no observable condition
+  to poll.
+
+The other one is gone. `test/web_smoke.sh` used to `sleep 3` for Chrome's
+DevTools port; it now polls the local HTTP server and that same DevTools
+endpoint, both of which answer exactly when they are ready. The waiting had a
+second cost beyond guessing: a server still binding handed the probe an empty
+page, which the probe reported as a shader failure — the build blamed for the
+harness arriving early.
 
 Under the rule adopted in §4.6 both are defects: a gate that guesses at
 timing either blocks a good deploy or waves a bad one through. Two other

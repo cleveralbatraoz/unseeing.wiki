@@ -5,7 +5,11 @@ running into them.
 
 Sources of truth: `ci/pipeline.sh` (the single gate), `deploy.sh`,
 `rust/rust-toolchain.toml`, `rust/build-wasm.sh`, `.godot-version`,
-`ci/gdunit4.lock`, `test/`.
+`tools/lib/engine.sh`, `ci/gdunit4.lock`, `ci/superpowers.lock`,
+`ci/engine_class_count`, `test/`.
+
+Installing the tools this page assumes is
+[Engineering — Setup](Engineering-Setup).
 
 ---
 
@@ -35,6 +39,20 @@ plus wasm32.
 ## 2. The gate — `ci/pipeline.sh`
 
 One script, pure POSIX sh, same on a laptop, the droplet, or cloud CI.
+
+It opens with two refusals that cost nothing and are fatal, so neither is
+allowed to be discovered after minutes of work:
+
+- **the engine gate** — `tools/lib/engine.sh` selects the editor that satisfies
+  `.godot-version`, and `GODOT` is handed down to every child script so nothing
+  below re-discovers a binary of its own.
+- **gdformat/gdlint present** — this used to be checked after the whole Rust
+  gate, which meant paying `cargo fmt` + clippy + the test suite + a release
+  build to be told a two-millisecond precondition was missing. Worse, the
+  hygiene suite below drives the pre-commit hook, which refuses without them,
+  and then attributed that refusal to whichever guard it was exercising: twenty
+  confident failures, none naming the missing tool.
+
 Stages in order:
 
 1. **repository hygiene** (`test/repo_hygiene.sh`) — cheapest gate, no Godot
@@ -45,10 +63,25 @@ Stages in order:
    print two numbers that do not mean the same thing — so the blocks
    between their `# canonicalize-mirror: BEGIN/END` markers are diffed and
    any drift fails here, on every invocation, without a Godot runtime.
-2. **self-tests for two gates further down** — `test/ci_boot_error_gate.sh`
-   and `test/ci_gdscript_lint_scope.sh`. Pure shell, no Godot, so they sit
-   up here with the other cheap invariant checks rather than after minutes
-   of Rust and export work.
+2. **self-tests for the gates further down** — `test/ci_boot_error_gate.sh`,
+   `test/ci_gdscript_lint_scope.sh`, `test/ci_gdunit_gate.sh`,
+   `test/engine_select_test.sh`, `test/engine_callers_test.sh`,
+   `test/digest_test.sh`, `test/run_game_test.sh`,
+   `test/macos_universal_test.sh`, `test/bootstrap_posix_test.sh` and — where
+   `pwsh` exists — `test/bootstrap_windows_test.ps1`. Pure shell, no Godot, so
+   they sit up here with the other cheap invariant checks rather than after
+   minutes of Rust and export work.
+
+   Three of these are newer than the rest and worth naming.
+   `engine_select_test` runs discovery for real against fixture engines whose
+   `--version` answer is the only thing distinguishing them — before it existed,
+   every suite and CI itself handed the scripts an explicit editor, so the
+   candidate list was a surviving mutation on every platform.
+   `engine_callers_test` then asks each of the eleven callers both questions:
+   refuse a mismatched engine without running it, and actually proceed on a
+   matching one. The second is what stops the first from passing vacuously.
+   `macos_universal_test` was written, committed, and then run by nothing at
+   all until it was wired in here.
 3. **vendored gdUnit4 integrity** (`ci/vendor-gdunit4.sh verify`) — the test
    bench is third-party code nothing else in the pipeline would notice
    drifting.
