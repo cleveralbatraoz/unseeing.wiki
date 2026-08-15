@@ -4,6 +4,8 @@ The parts that are not the game but will cost you a day if you learn them by
 running into them.
 
 Sources of truth: `ci/pipeline.sh` (the single gate), `deploy.sh`,
+`ci/deploy_host_preflight.sh`, `ci/push_production.sh`,
+`ci/run_agent_tooling_self_test.sh`, `infra/post-receive`,
 `rust/rust-toolchain.toml`, `rust/build-wasm.sh`, `.godot-version`,
 `tools/lib/engine.sh`, `ci/gdunit4.lock`, `ci/superpowers.lock`,
 `ci/engine_class_count`, `test/`.
@@ -63,7 +65,10 @@ Stages in order:
    print two numbers that do not mean the same thing — so the blocks
    between their `# canonicalize-mirror: BEGIN/END` markers are diffed and
    any drift fails here, on every invocation, without a Godot runtime.
-2. **self-tests for the gates further down** — `test/ci_boot_error_gate.sh`,
+2. **self-tests for the gates further down** —
+   `test/deploy_host_preflight_test.sh`, `test/deployment_archive_test.sh`,
+   `test/push_production_test.sh`, `test/post_receive_test.sh`,
+   `test/ci_agent_tooling_gate_test.sh`, `test/ci_boot_error_gate.sh`,
    `test/ci_gdscript_lint_scope.sh`, `test/ci_gdunit_gate.sh`,
    `test/engine_select_test.sh`, `test/engine_callers_test.sh`,
    `test/digest_test.sh`, `test/run_game_test.sh`,
@@ -71,6 +76,13 @@ Stages in order:
    `pwsh` exists — `test/bootstrap_windows_test.ps1`. Pure shell, no Godot, so
    they sit up here with the other cheap invariant checks rather than after
    minutes of Rust and export work.
+
+   A full contributor checkout also runs `test/setup_agents_test.sh` through
+   `ci/run_agent_tooling_self_test.sh`. A production `git archive` contains
+   neither `.gitmodules`, `tools/setup-agents.sh`, nor that checkout-only test;
+   the same gate then emits an explicit skip. `test/deployment_archive_test.sh`
+   creates the exact archive and proves that split, so developer tooling can
+   neither disappear silently from a checkout nor become a runtime dependency.
 
    Three of these are newer than the rest and worth naming.
    `engine_select_test` runs discovery for real against fixture engines whose
@@ -142,9 +154,8 @@ Useful env knobs: `SKIP_EXPORT=1` (checks only — the fast loop),
 
 ### Reading a failure
 
-**Read the exit code and the case count. Nothing else the runner prints is
-trustworthy.** Two holes, both found incidentally in 2026-08 and **neither
-of them fixed**:
+**Read the exit code and the source-derived case count.** gdUnit4 itself has
+two output holes that `ci/run_gdunit.sh` now closes:
 
 1. **A suite that fails to PARSE does not fail the gate.** gdUnit4 reports
    *"No test cases found"* and exits **0**. On `ci/pipeline.sh`'s
@@ -154,11 +165,12 @@ of them fixed**:
 2. **The Statistics line prints a green `PASSED` even when it carries
    failures.** The word is not conditioned on the numbers beside it.
 
-Together these mean the human-readable output cannot be trusted at all.
-The count to compare against is below, and it is the only tripwire for
-hole 1: **249 cases across 29 suites** (commit `8793c87`). If that number
-falls, a suite stopped parsing — go find it, do not assume a test was
-deleted.
+The adapter counts `func test_` declarations in every authored `*_test.gd`
+suite before launch, then requires exactly one zero-error terminal summary
+and exact executed-suite and executed-case ratios. The current tree derives
+**328 cases across 31 suites**; those numbers are observations, not constants
+to maintain. If a suite stops parsing or a case is skipped, the runner rejects
+the mismatch instead of trusting gdUnit4's green wording.
 
 gdUnit's exit codes are not just pass/fail:
 
@@ -183,9 +195,10 @@ or read the shared surface by name (`source.get("data_mat")`).
 ## 3. Tests
 
 - **Rust pure modules** — `cargo test`, no Godot runtime. This is where every
-  law is pinned. 293 cases.
+  law is pinned. The current tree runs 462 cases.
 - **gdUnit4 suites** (`game/tests/`) — engine-level: node behaviour, scene
-  invariants, cross-language shader contracts. 29 suites, 249 cases.
+  invariants, cross-language shader contracts. The source census currently
+  derives 31 suites and 328 cases.
 - **Shader contracts** — `data_skins_test.gd` and `shader_contract_test.gd`
   read the shader **sources as text** and assert the GLSL matches its Rust
   reference line by line. The sight math lives in three places at once and
@@ -297,21 +310,54 @@ artifact.
 - Reopen only on a real trigger: a single file over ~50 MiB, `size-pack`
   over ~500 MB, or **any binary reaching its 5th revision**.
 
+The same archive boundary excludes `.gitmodules`, `tools/superpowers`,
+`tools/setup-agents.sh`, and `test/setup_agents_test.sh`. `.gitattributes`
+owns those omissions; `test/deployment_archive_test.sh` proves the composed
+archive rather than testing the patterns in isolation.
+
 ## 6. Deploy
 
-`deploy.sh` pushes to the `production` remote (a bare repo on the droplet)
-whose post-receive hook runs `ci/pipeline.sh` against a tar extract of the
-pushed commit.
+`deploy.sh` is the only deployment entry point. It accepts only a clean
+`main`, records the exact commit, and runs `ci/deploy_host_preflight.sh`
+before any build or upload. That preflight executes `cargo --version`, the
+top-level `cargo-zigbuild --version`, and `zig version` separately; verifies
+the pinned wasm recipe and required transfer/HTTP tools; checks the
+`production` remote; and makes a bounded non-interactive SSH probe to `vpn`.
+The distinction matters: `cargo zigbuild --version` hands the flag to the
+build subcommand and is not a valid capability check.
+
+After the checks-only local pipeline, `deploy.sh` cross-builds the Linux and
+wasm cores, uploads them with their full commit stamp, and delegates the push
+choice to `ci/push_production.sh`:
+
+- when `production/main` differs, it pushes `main` normally;
+- when `production/main` already names the commit, it pushes a unique
+  `refs/heads/deploy-retry/*` ref instead.
+
+The latter is the recovery path for Git's receive semantics: a failed
+post-receive hook can leave `production/main` advanced, and pushing the same
+commit again would otherwise send no event. `infra/post-receive` accepts only
+`main` and retry refs, builds the exact received commit through the same
+archive and `ci/pipeline.sh` path, and deletes every retry ref after success or
+failure. Other refs do not deploy.
+
+Only after the hook returns does `deploy.sh` read `UNSEEING_BUILD` from the
+live page and compare it with the commit it built. A mismatch is a failed
+deploy and can be retried unchanged. A match permits the final `origin/main`
+and tag push, so the public repository never claims a commit is live before
+the served bytes prove it.
 
 Traps that have each cost a real deploy:
 
 - **`git push` succeeds even when the post-receive hook FAILS.** Never
-  believe a green push. `deploy.sh` now reads the build stamp off the live
-  page (`UNSEEING_BUILD`) and byte-verifies the served `index.html`.
+  believe a green push. Trust the live build-stamp and HTTPS byte gates in
+  `deploy.sh` and `ci/pipeline.sh`; rerunning the same commit deliberately
+  takes the retry-ref path above.
 - **git exports a RELATIVE `GIT_DIR=.` to hook children**, which poisons
   every `git` call inside the pipeline. The hook must scrub its environment.
 - **`infra/` is only a versioned copy of the hook.** The live hook is the
-  one on the droplet; `scp` it.
+  executable file on the droplet. Install `infra/post-receive` there whenever
+  its accepted refs or bootstrap contract changes, and verify its bytes.
 - The pipeline's HTTPS verify curls the server's own **IP** with `-k`,
   because the certificate is issued for a hostname a bare-IP request does
   not present.
