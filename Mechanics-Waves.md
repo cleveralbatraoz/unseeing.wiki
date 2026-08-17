@@ -193,23 +193,35 @@ tested.
 ### The reveal gate
 
 A wall is a **barrier**, not a muffle, to every wave's reveal, whatever kind
-made it. `reveal_visibility(source_crossings: u32) -> f64`
-(`rust/src/sight.rs`) is the pure, cargo-pinned, kind-free law:
+made it. Two pure, cargo-pinned functions in `rust/src/sight.rs` state the
+law, and the composition is what the shader transliterates:
 
 ```rust
-pub const fn reveal_visibility(source_crossings: u32) -> f64 {
-    if source_crossings == 0 { 1.0 } else { 0.0 }
+pub fn blocked_from(from: Vector3, to: Vector3, rects: &[Vector4], wall_top: f32) -> bool {
+    rects
+        .iter()
+        .any(|r| !contains(*r, from, wall_top) && crosses(from, to, *r, wall_top))
+}
+
+pub const fn reveal_visibility(blocked: bool) -> f64 {
+    if blocked { 0.0 } else { 1.0 }
 }
 ```
 
 `1.0` with a clear line from source to lit point, `0.0` the instant any wall
 stands between them — a **gate**, not an exponent, so two walls extinguish
-exactly as one does; there is nothing left to compose. It takes no `kind`
-parameter at all: a cane tap, its echoes, a footstep and a world source's
+exactly as one does; there is nothing left to compose. Neither takes a
+`kind` parameter: a cane tap, its echoes, a footstep and a world source's
 wave are all cut crisp alike, and a parameter that could not change the
-answer would be a lie about the function's domain. `source_crossings` comes
-from `crossings_from`, which skips the wall the source is born inside, so a
-sound struck flush on a wall still lights that wall's own near face.
+answer would be a lie about the function's domain. `reveal_visibility` takes
+the PREDICATE rather than a crossing count for the same reason — a count
+would imply the answer could depend on how many walls stood there.
+
+`blocked_from` skips the wall the source is born inside, so a sound struck
+flush on a wall still lights that wall's own near face, and it returns on
+the first wall it finds: nothing downstream needs the count, and the hearing
+pass pays this walk per fragment per live pulse per sphere root.
+`crossings_from` survives beside it, reporting the count for `explain_ray`.
 
 `game/shaders/data_core.gdshaderinc`'s
 `float source_reveal_vis(vec3 src, vec3 world)` is this law's literal GLSL

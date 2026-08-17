@@ -299,8 +299,13 @@ occluder counts every wall, the source occluder skips the one that contains
 the origin. That asymmetry is the reason a tap struck flush on a wall still
 lights that wall's near face; it is documented on
 [Waves §4](Mechanics-Waves). `wave_transmission` is `sight::reveal_visibility`
-applied to `source_crossings` — `1.0` with a clear line, `0.0` behind any
-wall, for every kind alike, never a fraction — while `source_transmission`
+applied to `sight::blocked_from` — the SAME predicate the shipped shader
+asks, composed the same way round, rather than an equivalent restatement of
+it — so `1.0` with a clear line, `0.0` behind any wall, for every kind
+alike, never a fraction. `source_crossings` is reported beside it because a
+reader debugging a sight line still wants to know how many walls stand
+there, even though the law stops caring after the first. Meanwhile
+`source_transmission`
 is still `SOURCE_THROUGH^n` keyed to `camera_crossings`. The two answer
 different questions off different occluders and neither composes with the
 other. (Before 2026-08-14 this field was named `hum_transmission` and read
