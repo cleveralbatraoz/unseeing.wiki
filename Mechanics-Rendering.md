@@ -133,9 +133,13 @@ Until 2026-08-14 kind 3 (a world source) held a transmission privilege —
 dim through a wall instead of stopping. That privilege, and the constant,
 are gone from every shader and every Rust module.
 
-The wall count uses `crossings_from`, which skips the wall the source is
-born inside — so a tap struck flush on a wall still lights that wall's own
-near face.
+The shader asks `wall_blocked_from` — a bool, not a count, because a wall is
+a barrier and not a fade, so nothing downstream needs to know whether one
+wall stood there or ten. It returns on the first wall it finds, and it skips
+the wall the source is born inside, so a tap struck flush on a wall still
+lights that wall's own near face. `rust/src/sight.rs::blocked_from` is the
+cargo-pinned reference; `crossings_from` survives in Rust for the
+observability oracle, which reports the count.
 
 **The cone gate is placed before the wall loop deliberately.** It spares a
 directed source's narrow sweep the per-fragment occlusion work over most of
@@ -272,16 +276,31 @@ This is why tapping the wall in front of a fan does not flare its outline.
 Per pulse, the shader ray-traces the sphere of radius `speed × age`
 analytically (`disc = b² - (oc·oc - r²)`), takes both intersections, and:
 
-- **every** ring dies at the world, whatever kind made it, and none washes
-  an x-rayed source seen through a wall — one rule for all of them,
+- **two different laws cut a ring, and both are needed.** First the
+  CAMERA's: every ring dies at the world, whatever kind made it, and none
+  washes an x-rayed source seen through a wall —
   `if (t >= scene_d || seen_walled) { continue; }`. `seen_walled` is not
   redundant with the depth test: the always-on-top source skins corrupt
   packed depth at their own pixels, so `scene_d` alone cannot be trusted on
   a ray that reaches an x-rayed source through a wall. Until 2026-08-14 a
   source's own shell (`typ > 2.5`) was exempt from `seen_walled` and instead
   passed the world muffled by `HUM_THROUGH`; both the exemption and the
-  constant are gone, so a source's shell is now barred from crossing a wall
-  exactly as a player ring always was;
+  constant are gone;
+- then the WAVE's, after the cone rejection:
+  `if (wall_blocked_from(u_ppos[i], hp)) { continue; }`, keyed to the
+  pulse's own origin, the same predicate `data_core.gdshaderinc` asks of the
+  surfaces that ring lights. `rust/src/sight.rs::blocked_from` is its
+  cargo-pinned reference. **This is not redundant with the pair above, and
+  removing it as per-fragment cost reintroduces the leak it closes.** Both
+  camera-side terms answer "can the eye see this air", which coincides with
+  "could the sound reach it" only while the sound was made on the camera's
+  side of the world — never true of a world source in another room. Once
+  such a source's sphere has grown past a wall, the view ray meets it at a
+  NEAR root in FRONT of that wall, inside the hero's own air, where
+  `t < scene_d` passes it: the one part of the shell the depth test still
+  drew was exactly the part that had leaked through. Added 2026-08-17; the
+  rendered probe measures it, and measures 0.043 against a 0.02 floor with
+  the line removed;
 - brightness is limb-darkened into a ring: `grz = 1 - |rd·sn|`, raised to the
   4th power, plus a diffuse `body` term (0.22 for a source, 0.05 otherwise —
   a constant source is a throb the whole room feels, not just a rim);

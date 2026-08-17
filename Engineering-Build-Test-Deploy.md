@@ -269,8 +269,34 @@ or read the shared surface by name (`source.get("data_mat")`).
   change. The 2026-08-14 walls-stop-source-waves branch is the measured
   case for why: the fan lit the spawn room straight through the `Divider`
   wall while every cargo test, every gdUnit4 suite, and `./ci/pipeline.sh`
-  stayed green — only the probe caught it, reading leaks of 0.263 and 0.165
-  (two separate sessions, old law) against 0.000 under the shipped law.
+  stayed green.
+
+  Current evidence, measured 2026-08-17, PASS reproduced across a cold and a
+  warm boot: the fan lifts the divider's far face by **0.000** and its own
+  face by **0.161–0.314**; its shell lifts the walled image by **0.000** and
+  its own room by **0.125–0.314**; a tap lights its struck face by
+  **0.792**. Remove the source-keyed cut from `hearing_post.gdshader` and
+  the shell row reads **0.043** against a 0.02 floor — the check is not
+  vacuous.
+
+  Do **not** cite the older 0.263 / 0.165 / 0.000 readings. All three were
+  absolute readings of a *swept* source rather than deltas — the fan's cone
+  gate fires before the wall table, so an absolute check reads dark for a
+  stretch of every 11.42 s oscillation whatever the wall law grants, and the
+  60% spread between those two "old law" numbers is that showing. The 0.263
+  run also predates the removal of the `UNSEEING_DEMO` tap. And every one of
+  them was taken with the hearing quad hidden, so none could see a shell:
+  the shell half of the law was unmeasured on any GPU until 2026-08-17.
+
+  Three ways this probe can lie, all three now guarded in it and worth
+  knowing before trusting a green run: `_peak_r` clamps an off-screen sample
+  to the black border (the aim is re-applied every frame, because the player
+  rewrites its own camera rotation each tick and a single `look_at` drifts);
+  a reading of a swept source must outlast its sweep (the same correct build
+  measured 0.392, 0.000 and −0.020 on consecutive runs before the window was
+  widened); and a delta is honest only if the world holds still between its
+  halves — so the hero never moves inside one, since a teleport emits a
+  footstep, and the level's creatures are silenced for the run.
 
 Every behaviour change starts with a test. Each commit is green: the test
 and the code that makes it pass land together.

@@ -94,6 +94,16 @@ is therefore visible but silent — you feel its shape before you can hear it,
 and you hear it only once you share its room or stand where a doorway
 carries a clear line to it.
 
+Both halves of "silent" are enforced, and they were not always: the
+surfaces a source's wave would light stopped at a wall from 2026-08-14, but
+its travelling SHELL kept crossing until 2026-08-17, because the shell was
+cut by a depth test against the eye rather than by a wall test from the
+sound. That test agrees with the wall law only while the sound was made on
+the camera's side of the world — never true of a source in another room —
+so the only part of such a shell still drawn was the part that had leaked
+through, sweeping over surfaces the same frame had set to zero. Both passes
+now ask `blocked_from` of the pulse's own origin (§4).
+
 ### Eviction order
 Expired slot → oldest slot of kind ≥ 2 (footsteps and source waves; both
 recur, so both are cheap) → oldest of anything. A cane tap is never
@@ -158,16 +168,24 @@ bytes.
 | `crosses(from, to, rect, top)` | the classic three-slab segment-vs-AABB test, clamped to the graze-free window. Total on axis-parallel directions. |
 | `contains(rect, p, top)` | is the point inside the wall box? |
 
-and two counters built from them:
+and three readers built from them:
 
 - `crossings(from, to, …)` — the **camera** occluder. Every wall the line
-  pierces. Used for the source-silhouette muffle and every shell's wall cut
-  (`seen_walled` in `hearing_post.gdshader`) — before 2026-08-14 that shell
-  cut applied only to the hero's own rings; a source's shell now obeys the
-  identical rule.
+  pierces. Used for the source-silhouette muffle, and for the guard that
+  stops any ring washing an x-rayed source seen through a wall
+  (`seen_walled` in `hearing_post.gdshader`). This is a *visibility* law:
+  it asks what the eye can see, never what a wave could reach.
 - `crossings_from(from, to, …)` — the **source** occluder. The same, but
   skipping any wall that `contains` the origin, so a tap struck flush on a
-  wall still lights that wall's own near face.
+  wall still lights that wall's own near face. Now read only by
+  `explain_ray`, the observability oracle.
+- `blocked_from(from, to, …)` — the source occluder as a **bool**, and the
+  one both wave passes actually ask. A wall is a barrier, not a fade, so
+  nothing needs the count: it returns on the first wall it finds.
+  `data_core.gdshaderinc` asks it of the surfaces a wave lights and
+  `hearing_post.gdshader` asks it of the ring in the air, both keyed to the
+  pulse's own origin. Before 2026-08-17 the shell had no source-keyed test
+  at all and a source's ring still crossed walls; see §4.
 
 The two differ *only* on the birth wall. That asymmetry is deliberate and
 tested.

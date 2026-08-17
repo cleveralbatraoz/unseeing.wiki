@@ -8,10 +8,11 @@ which is what makes them the hero's landmarks: you can find a room's shape
 before you can hear what is happening in it. Its WAVE, though, obeys the
 same wall law as every other sound in the game
 ([Waves §4](Mechanics-Waves)): full reveal with a clear line from source to
-lit point, nothing at all once a wall stands between them. A source in
-another room is therefore **visible but silent** — you hear it only once you
-share its room or stand at a doorway that still gives it a clear line to
-you.
+lit point, nothing at all once a wall stands between them — and the same
+for the travelling shell, so neither the surfaces it would light nor the
+ring itself reaches past a wall. A source in another room is therefore
+**visible but silent** — you hear it only once you share its room or stand
+at a doorway that still gives it a clear line to you.
 
 Sources of truth: `rust/src/sound_source.rs` (the laws, pure),
 `rust/src/nodes/source.rs` (the abstraction, engine boundary),
