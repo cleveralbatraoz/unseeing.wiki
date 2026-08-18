@@ -271,6 +271,24 @@ or read the shared surface by name (`source.get("data_mat")`).
   wall while every cargo test, every gdUnit4 suite, and `./ci/pipeline.sh`
   stayed green.
 
+  `tools/probe_visibility.sh` runs **three** scenes now, and the first two
+  are measurements of the platform rather than assertions about the game:
+
+  - **`channel_probe`** — how many levels the screen texture actually
+    preserves per channel. **1024** (RGB10_A2), measured as a worst case
+    across seventeen bases. The project had two contradictory stories about
+    this and it is load-bearing: at 8 bits the B-channel reconstruction
+    guard is broken four times over. See
+    [Rendering](Mechanics-Rendering) for the derivation.
+  - **`depth_texture_probe`** — whether `hint_depth_texture` is usable here.
+    It **is**: real reversed-Z depth, 0.0158 at three metres against an
+    analytic 0.01585; an always-on-top fragment reads back at 1.0000 against
+    a band floor of 0.9990; and declaring it beside `hint_screen_texture`
+    costs the screen read nothing. The standing claim that it was unreliable
+    in Compatibility was wrong about the desktop, and remains unmeasured on
+    WebGL2.
+  - **`occlusion_probe`** — the game's own pixels, below.
+
   Current evidence, measured 2026-08-18 on Mesa / Linux / Godot 4.7.1 (AMD
   Radeon, Compatibility), **10 checks, PASS reproduced across a cold and a
   warm boot**:
@@ -285,6 +303,9 @@ or read the shared surface by name (`source.get("data_mat")`).
   | tap flares the fan's outline behind the wall | 0.000 of its own image | < 0.10 |
   | tap's reveal (with echoes) reaches the fan | 0.000–0.020 of its own image | < 0.10 |
   | the fan's own body, ABSOLUTE, through one wall | 0.192–0.196 | 0.13 … 0.30 |
+
+  The wall-occluder Y-span change is **pixel-identical** on the shipped map,
+  which was its acceptance criterion: every row above reproduces unchanged.
 
   None of these rows is vacuous, and each was proven so by breaking the law
   it guards. Remove the source-keyed cut from `hearing_post.gdshader` and

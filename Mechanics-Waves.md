@@ -62,6 +62,46 @@ Neither is reachable in a play session or a test run, and both are
 observation-side only: the engine's own eviction and expiry are unaffected,
 because they still compare the f64 shadow.
 
+### A wall occludes where it draws
+
+An occluder is its wall's centreline inflated into a world XZ rect
+(`sight::wall_rect`) **swept through the world Y span of the very box the
+paint pass draws** — `sight::Occluder` carries the rect and the span together.
+
+It carried only the rect until 2026-08-18, with every wall swept a global
+`[0, WALL_H]` regardless of where it stood. Nothing constrains a wall's Y:
+`level_plan::plan_wall_transform` normalises a wall's BASIS and carries
+`origin.y` through untouched, and `wall_segment` then writes `(x1, z1, x2,
+z2)` and discards the height at the one point it could have been noticed. No
+placement law complains either — `sunken` measures against the floor's top
+and stays quiet for anything resting on it or standing clear above it.
+
+So a wall lifted with the gizmo left a **phantom barrier in the open air
+beneath it** and an **unoccluded strip across its raised top**. Lift a level
+ROOT and it is worse: floor, ceiling and walls rise together, every placement
+law stays silent, and every occluder remains at world `[0, 3]` — entirely
+below the map. `blocked_from` answers false everywhere and the barrier law
+fails open across the whole level, without a word.
+
+`contains` shared the bug and failed in the dangerous direction. A source
+standing in open air UNDER a lifted wall was judged born *inside* it, so the
+birth-wall skip disabled that wall for that source in every direction at
+once — not merely in the phantom strip.
+
+The span travels inside the occluder because a table of rects beside a table
+of heights is two things that can disagree. `u_wall_y` reaches the shaders
+beside `u_walls` as the second projection of one `Vec<Occluder>`, defaulted
+to a zero-height span so a material nobody pushed loses the barrier law
+loudly rather than looking right on this particular map. A wall whose world
+box cannot be described takes `Occluder::NOWHERE` and keeps its slot, because
+`wall_names()[i]` names `occluders[i]` and a hole slides every later name
+onto the wrong wall.
+
+One detail worth not undoing: `is_empty` is written `!(a <= b)`, never
+`a > b`. Every comparison against NaN is false, so the negated form reads a
+NaN lane as EMPTY while the other reads it as ordered and hands it to a slab
+test where `t0 > t1` is also false — an occluder that swallows the level.
+
 ## 2. Pulse kinds
 
 | kind | what | fade tail | reveal peak | shell peak |

@@ -26,9 +26,46 @@ Every data-writing skin packs the same three numbers (`pack_data` in
 | **G** | **the superface label** — a per-VERTEX value baked into each mesh's `CUSTOM0.x` by the derive-time paint pass (`render::paint`) and carried straight through as the varying `v_label`; `pack_data` returns it unmodified. No per-instance uniform, no normal-derived fallback — every object's G comes from its own geometry, never an override |
 | **B** | **camera distance** / `DIST_PACK_RANGE` (40 m), clamped |
 
-Distance is packed on purpose rather than read from the depth texture: the
-depth texture is unreliable on WebGL2/Compatibility, and the web build is a
-first-class target.
+Distance is packed on purpose rather than read from the depth texture, and
+the reason is now half measured and half still assumed. **The depth texture
+IS live in desktop Compatibility** — `depth_texture_probe` reads real
+reversed-Z depth out of it, 0.0158 at three metres against an analytic
+0.01585 — so the blanket claim that it is unreliable here, which this page
+and `data_core` both carried for months, was wrong about the desktop. It
+stays unmeasured on WebGL2, which is a first-class target. And B would carry
+distance regardless, for a reason the depth texture could never serve: the
+outline pass takes a **Laplacian across five taps**, which wants distance in
+a channel it can sample, not a value it must unproject per sample.
+
+### What one channel actually holds
+
+`CHANNEL_LEVELS = 1024` — RGB10_A2, and **measured**, not assumed
+(`rust/src/render/channel.rs`, gated by `channel_probe`). The project had two
+stories about this: the brief said 8-bit LDR and an earlier probe claimed
+RGB10_A2. It matters because `hearing_post` rebuilds a world point from B and
+asks the wall table about it, and the only thing keeping a real wall's
+reconstructed point OUTSIDE the wall it stands against is
+`sight::RECT_SHRINK` — a 0.02 m tolerance chosen for something else entirely
+(so a prop standing flush is not self-shadowed by contact grazing).
+
+| | one B code | worst reconstruction error | vs `RECT_SHRINK` |
+|---|---|---|---|
+| 8-bit (the brief's claim) | 0.157 m | 78 mm | **broken 4x over** |
+| 10-bit (measured) | 0.0391 m | 19.55 mm | holds by **0.45 mm** |
+
+The two laws pull against each other: `pack_range_budget` tells a designer to
+RAISE `DIST_PACK_RANGE` when the map outgrows it, and
+`channel::reconstruction_budget` refuses the range at which B can no longer
+be trusted. They cross at **40.92 m**, against a shipped 40.0 and a map
+diagonal of 39.73.
+
+Measuring this took two attempts, and the first one was wrong in a way worth
+repeating: a single test value sits at one arbitrary place on the
+quantisation grid, and that alone moves the answer a full bit. `0.5 x 1023 =
+511.5` lies exactly between two codes, so half a code still crosses a
+boundary there, while `0.25 x 1023 = 255.75` does not — the same buffer
+reported 2^-11 at 0.5 and 2^-10 at 0.25. The probe now sweeps seventeen bases
+and demands every one separate.
 
 **The old per-instance protocol is gone outright, not superseded.** Before
 2026-08-12 G carried a flat `u_oid` instance uniform when the level's
@@ -66,6 +103,49 @@ screen texture the hearing pass reads), where the sort key is
 `render_priority` first. The world sits at priority 0, sources at 20, so
 once a source fakes its depth to always-pass, draw order lays its acoustic
 image over the world.
+
+### Which layer is this pixel?
+
+The hearing pass has to know whether the surface at a pixel is an acoustic
+image drawn over the world or a real surface — it drops player rings over an
+x-rayed source, and caps that source's outline to its own dim reveal so it
+cannot borrow the lit wall behind it.
+
+It used to **infer** that: rebuild a world point from B, ask the wall table
+whether a wall stands there. The inference is incomplete, and the gap is
+exactly the shipped `Radio` behind `RadioPillar` — `WaveProp`, `WaveColumn`
+and `WaveWedge` are in no occluder table anywhere, so a source hidden behind
+a prop was missed, its rings uncut and its outline borrowing the pillar's
+brightness.
+
+It now **asks**, with one comparison:
+
+```glsl
+bool depth_is_acoustic_image(float depth) {
+    return depth >= ALWAYS_ON_TOP - SOURCE_BAND;
+}
+```
+
+The source skin is opaque and writes its `DEPTH` inside the always-on-top
+band, so a fragment landing in that band IS a source — no table, no
+reconstruction, no inference.
+
+Two other designs were tried and refuted first, and both refutations are
+worth keeping. Writing a layer sentinel into the unclaimed **ALPHA** lane is
+closed by documentation: `ALPHA`, if read from or written to, moves a
+material to the transparent pipeline, and transparent materials cannot appear
+in `hint_screen_texture` — which IS this pass, so every source would vanish
+from the only buffer that builds the image. The depth texture looked closed
+too, by the standing claim above; it is not, and `depth_texture_probe`
+measures all four facts that matter, including that declaring
+`hint_depth_texture` beside `hint_screen_texture` costs the screen read
+nothing.
+
+The depth test is **ORed** with the old inference rather than replacing it,
+because the measurement is desktop GL and WebGL2 is unmeasured. Where the
+depth texture lives, the layer test is exact and finally covers props; where
+it is dead, the term is false everywhere and the pass degrades to precisely
+its former behaviour. Better where measured, never worse anywhere.
 
 ### The acoustic-image layer is a BAND, not a sheet
 A *constant* always-on-top depth only works while the world holds one
@@ -203,7 +283,7 @@ uniform sampler2D screen_tex : hint_screen_texture, filter_nearest;
 lap  = |c_l.b + c_r.b + c_u.b + c_d.b - 4*c_c.b|   // SILHOUETTES: distance Laplacian
 nrm  = |c_l.g - c_r.g| + |c_u.g - c_d.g|           // CREASES: per-face LABEL difference
 edge = max(smoothstep(0.012, 0.03, lap),
-           smoothstep(0.04,  0.08, nrm))
+           smoothstep(u_crease_knee.x, u_crease_knee.y, nrm))
 reveal = max over the five taps of R
 col    = vec3(edge * reveal)
 ```
@@ -249,6 +329,30 @@ to know the difference:
   come from a fixed role table (`render::labels::Role`/`role_label`), not
   the colouring, so the cat never melts into a wall it brushes and a
   fan's blades still draw against its own housing.
+
+### The crease knee is the separation that allocated it
+
+`MIN_SEP` decides how far apart two labels must be before a seam may draw
+between them; the `smoothstep` above decides how brightly that gap actually
+draws. They are one law seen from two ends, and until 2026-08-18 they were
+two literals that never met — `labels.rs` said so in its own doc comment,
+calling the GLSL "the actual authority", and shipped anyway.
+
+The sharp direction is Rust-side: `MIN_SEP` is exactly the knob a maintainer
+reaches for when the label band starves, and lowering it to 0.05 kept every
+`separated()` test green while the shader went on fading over a knee it no
+longer matched — the allocator handing out separations the renderer had
+stopped drawing. `rust/src/render/crease.rs` owns the derivation now, and
+`u_crease_knee` is pushed from it. `(MIN_SEP/2, MIN_SEP)` reproduces the old
+`0.04 / 0.08` exactly, so no pixel moved.
+
+`CreaseKnee` is a validated type rather than a pair of floats, because GLSL's
+`smoothstep(lo, hi, x)` divides by `hi - lo`: an equal pair is a division by
+zero and an inverted one fades a bright seam dark, so both are refused at
+construction. Ordering is judged AFTER narrowing to f32, since two f64s a
+billionth apart stay strictly ordered right up until they land in the same
+lane the GPU holds. The shader's default is deliberately **not** the shipped
+pair but `(0.0, 1.0)`, so a post material nobody pushed is loudly wrong.
 
 ### Every label is a rung of one ladder
 
