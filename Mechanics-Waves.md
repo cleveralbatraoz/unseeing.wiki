@@ -77,7 +77,32 @@ carried a wall-transmission privilege (`HUM_THROUGH = 0.55`, one wall left
 outright, from every Rust module and every shader.
 
 A slot lives `max_radius / speed` (the ring time) **plus** its kind's fade
-tail. Shorter tails on the recurring kinds keep `PulsePool::live_count` — the
+tail — and so, now, does the REVEAL it casts. Those two used to be different
+lifetimes, which was a bug rather than a design: `reveal_at` had no end
+condition at all, so a surface a wave had swept kept **0.068** of peak (a
+tap) or 0.257 (a hum) until some later, unrelated sound happened to claim
+that slot, and then went dark in a single frame. The visible life of a sound
+was a property of the slot allocator. `rust/src/render/reveal.rs` owns the
+envelope now — `flare(since_front, tail)` — and it reaches exactly zero at
+the tail, at the same moment `PulsePool::emit` budgeted the slot for.
+
+The shape is a fast strike flash plus a slow lingering half,
+`1.3·e^(-t/0.25) + 0.5·e^(-t/3)`, and a sum of exponentials never reaches
+zero on its own. What ends it is a **closing window**: flat at 1.0 through
+the first three quarters of every wave's life, then a smoothstep to zero at
+the tail. A window rather than a downward shift, because the decay is the
+acoustic law and the tail is only the budget — subtracting the shape's own
+tail value would also reach zero, but it would darken the whole curve by a
+kind-dependent amount and make a cane tap and its own echo read differently
+on one surface at one age (0.3144 against 0.2264, a 22-code split with no
+cause in the world). `CLOSE_FRACTION = 0.25` in both languages.
+
+The one time coordinate is `ga = age - dist / speed`, **seconds since this
+wave's own front passed this point** — the only coordinate under which the
+fade is the same law near the source and at full reach. `game/tests/
+shader_contract_test.gd` reads `pulse_flare`'s four constants out of the
+shipped GLSL and evaluates them against Rust across the domain, per kind,
+because a `contains()` assertion cannot tell 1.3 from 1.0. Shorter tails on the recurring kinds keep `PulsePool::live_count` — the
 shaders' per-pixel loop bound — small. That bound is *highest live slot + 1*
 and spans holes, so it is not a census of live sounds; the debug snapshot
 publishes it as `slot_scan_limit` under a name that cannot be mistaken for

@@ -52,7 +52,7 @@ three things.
 | worn by | walls, props, slabs, the cat, the hero's body and cane | every sound source |
 | render mode | `cull_disabled` | **`cull_back`** (mandatory — under an always-pass depth test a mesh's own back faces would stomp its front faces in draw order) |
 | depth | real write + test | `DEPTH = source_depth(distance)` — inside the always-on-top BAND |
-| standing floor | `u_base` (material-wide; 0 for the world, 0.85 for the cane) | `u_source_floor` (**instance** uniform, per source per frame) |
+| standing image | `u_base` (material-wide; 0 for the world, 0.85 for the cane) | `u_source_volume` **and** `u_source_muffle` (**instance** uniforms, per source per frame) |
 
 Both skins' `vertex()` sets `v_label = CUSTOM0.x` — one line, identical in
 both files, reading the label the paint pass already baked. `v_world` stays
@@ -75,15 +75,36 @@ the **nearer** source draws first and the farther one, passing `GEQUAL` on
 an equal value, paints over it. So:
 
 ```glsl
-const float SOURCE_BAND = 1.0e-5;
+const float SOURCE_BAND = 1.0e-3;
 float source_depth(float dist) {
     return ALWAYS_ON_TOP - SOURCE_BAND * clamp(dist / DIST_PACK_RANGE, 0.0, 1.0);
 }
 ```
 
-Every source still beats every world fragment — a world surface would have
-to be inside the near plane to reach the band — while sources, and a single
-source's own overlapping limbs, resolve by true distance.
+Every source still beats every world fragment, while sources — and a single
+source's own overlapping limbs — resolve by true distance.
+
+**The width is derived, not chosen**, and `rust/src/render/depth.rs` owns
+both bounds as cargo-tested functions rather than asserting a literal:
+
+- **wide enough to ORDER.** The band is quantised by the 24-bit depth buffer
+  and, identically, by f32's own `2^-24` ULP near 1.0, so it carries only
+  `band × 2^24` distinct values across `DIST_PACK_RANGE`.
+  `band_resolution(1e-3, 40) = 2.4 mm`, comfortably under
+  `MIN_SOURCE_LIMB_GAP` — the 12 mm between the shipped fan's guard torus
+  and its blade paddles.
+- **narrow enough to stay UNREACHABLE.**
+  `deepest_world_fragment_in_band(1e-3, 0.05, 60) = 0.050050 m`: a world
+  surface must stand 0.05 mm past a near plane that already clips
+  everything closer. The camera's near and far planes live in that same
+  module, because this bound is a statement about them.
+
+Four orders of magnitude separate those bounds, which is why the value was
+wrong for a long time without looking wrong. It was `1.0e-5` until
+2026-08-18 — **168 codes over 40 m, one every 0.238 m** — so every limb of
+the fan wrote the same depth and resolved by opaque draw order, and because
+a blade's sort key moves as it spins, the creases on the fan head reshuffled
+instead of rotating.
 
 ### The depth hack, and why it is a fragment write
 `ALWAYS_ON_TOP` is the window depth of the near plane (~1.0 under Godot's
@@ -100,19 +121,37 @@ Per fragment, over the live pulses:
 
 ```
 radius gate:   skip if dist > min(speed*age, max_radius)
-cone gate:     skip if outside a directed wash's cone   ← cheap, comes FIRST
+ga     = age - dist/speed        ← seconds since THIS front passed HERE
+tail   = pulse_fade_tail(kind)   ← the pool's own slot lifetime
+DEATH gate:    skip if ga >= tail                       ← the wave is OVER
+cone gate:     skip if outside a directed wash's cone
 attenuation:   1 / (1 + dist² * 0.06)
-flare:         1.3·exp(-ga/0.25) + 0.5·exp(-ga/3.0),  ga = age - dist/speed
-bound  = min(flare,1) * atten * cone * gain * peak
+flare  = pulse_flare(ga, tail)   ← already clamped to [0, 1]
+bound  = flare * atten * cone * gain * peak
 if (bound <= reveal) continue;                          ← EXACT early-out
 reveal = max(reveal, bound * source_reveal_vis(source, world))
 ```
 
-**The early-out is exact, and it is the loop's affordability.** The
-accumulator is a `max` and `source_reveal_vis` only ever returns a value in
-[0, 1] — now only ever exactly `1.0` or `0.0` — so `bound` — computed with
-that factor at its maximum — is an upper bound on the pulse's contribution.
-A pulse that cannot beat what is already accumulated is dropped *before* the
+**A wave ends.** This is newer than it sounds: until 2026-08-18 the loop had
+no end condition at all. `dist > min(radius, max_r)` freezes into the static
+`dist > max_r` once a front has run its course, and the decay is a sum of
+exponentials, so every point a wave ever swept kept **0.068** of peak (a tap)
+or 0.257 (a hum) until some later, unrelated sound happened to reuse its pool
+slot — the visible life of a sound was a property of the slot allocator. The
+death gate now fires at exactly the moment `PulsePool::emit` budgeted the
+slot for, and costs one subtract and one compare, ahead of the cone test and
+the exponentials.
+
+**The early-out is exact, but it is NOT the loop's affordability**, and this
+page said it was. Since the barrier campaign made `source_reveal_vis` a 0/1
+gate, `reveal` stays at exactly 0.0 on any fragment every in-range pulse is
+walled off from, so `bound <= reveal` can never fire there: the fragments
+that pay the full wall walk are precisely the ones in the room next door.
+What bounds the loop is the radius gate and the death gate above it. The
+accumulator is a `max` and `source_reveal_vis` only ever returns exactly
+`1.0` or `0.0`, so `bound` — computed with that factor at its maximum — is an
+upper bound on the pulse's contribution, and a pulse that cannot beat what is
+already accumulated is dropped *before* the
 per-fragment wall walk. No pixel differs; only the cost. It matters most for
 an **even** source, whose sphere passes the cone gate in every direction.
 
@@ -211,6 +250,45 @@ to know the difference:
   the colouring, so the cat never melts into a wall it brushes and a
   fan's blades still draw against its own housing.
 
+### Every label is a rung of one ladder
+
+Ten labels have to coexist in one rendered frame — the floor, the five
+palette entries every wall, prop and source instance is coloured from, the
+cat, the hero's body, the ceiling and the hero's cane — and nine gaps across
+the 0.81-wide band leave **exactly 0.09** each. The spacing is forced, not
+chosen, and `rust/src/render/labels.rs` owns the whole ladder, the palette
+included:
+
+| rung | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| label | 0.15 | 0.24 | 0.33 | 0.42 | 0.51 | 0.60 | 0.69 | 0.78 | 0.87 | 0.96 |
+| owner | `Floor` | palette | palette | palette | palette | palette | `Cat` | `HeroBody` | `Ceiling` | `HeroCane` |
+
+`Role::Shell` (0.33) and `Role::Moving` (0.60) deliberately **reuse** palette
+rungs. They are standalone blueprint preview defaults — a source dropped in
+the editor with no level around it — and a level derives per-instance labels
+for those roles instead, so they never stand beside a palette-coloured wall
+in a shipped frame. Twelve distinct labels do not fit in a band that holds
+eleven, and these two are the pair that provably never needs its own rung.
+
+Until 2026-08-18 the table was hand-picked and **broke its own separation
+law twice**: `HeroBody` 0.82 against `Ceiling` 0.90 subtracts to
+`0.079999983` in the f32 the shader actually compares, and `Ceiling` against
+`HeroCane` 0.96 is 0.06 — half the knee — while the cane genuinely reaches
+the ceiling (eye 1.6, `PITCH_LIMIT` 1.35 rad, `CANE_REACH` 1.7 → 3.26 m
+against a 3.0 m ceiling), where the distance Laplacian is dead and the label
+difference draws the seam alone. Nothing could have caught it: creatures,
+the viewmodel and the palette never enter `paint_entries`, so the graph
+colouring that enforces `MIN_SEP` everywhere else was structurally blind to
+them, and the only test over the table was a per-row assertion that would
+have agreed with any numbers whatsoever. The repair could not be local —
+pushing the ceiling clear of the cane pushed the body into the ceiling, and
+pushing the cat clear of that pushed it into the palette's top entry — which
+is how the forced 0.09 ladder was arrived at. `labels::coexisting_labels`
+now names the population and an all-pairs cargo test holds it; the gdUnit
+side reads the same table back through `WaveCore.role_labels()` rather than
+transcribing it.
+
 Labels live in **`[0.15, 0.96]`**, the sRGB-safe band the platform research
 behind the campaign measured directly: below ≈0.027 a value crushes to
 zero on the RGB10_A2 screen texture's round trip, and 0.15 is comfortably
@@ -226,14 +304,14 @@ since. The band stands either way — it has margin under both models this
 page describes — but do not cite the ≈0.027 figure as a platform fact
 without re-deriving it. (A third model, a decode-on-read that COMPRESSED
 the low end, is ruled out by something simpler than the band: adjacent
-palette entries 0.25 and 0.34 would arrive 0.045 apart, under the 0.08
+palette entries 0.24 and 0.33 would arrive 0.045 apart, under the 0.08
 crease knee, and the shipped game would draw no creases at all.)
 
 **One label ships below the band, and exactly one**: `Role::Case` at 0.05,
 the radio chassis, grandfathered from before the campaign. It is safe
 where it stands rather than tolerated — every label a derive can hand out
 clears `MIN_SEP` against it (`Floor` 0.15 by 0.10, its own `Shell` fascia
-by 0.28, the whole world palette by 0.20 or more), and the web build's G
+by 0.28, the whole world palette by 0.19 or more), and the web build's G
 channel round-trips linearly enough that the 0.10 gap arrives as ≈0.094
 and still saturates the crease. What comes CLOSER is never a label but a
 placeholder ordinal — ordinal 0 is `0.0` — worn by ANY mesh a derive has
@@ -322,13 +400,13 @@ wave_mats = [data_mat, source_mat, cane_mat, body_mat, post_mat]
   u_count, u_ppos, u_pdat, u_pdir ← every frame, from Pulses.apply
   u_walls, u_wall_count, u_wall_top ← once, from the level
   u_breath, u_grain_t           ← post only
-  u_source_floor                ← per SOURCE LIMB, from WaveLevel::tick_sources
+  u_source_volume, u_source_muffle  ← per SOURCE LIMB, from tick_sources
 ```
 
 `u_oid` is gone from this ladder — the label reaches G through the mesh's
 own `CUSTOM0` vertex attribute now, baked once at derive time
 (`render::paint`), never pushed as a per-frame or per-instance uniform at
-all. `u_source_floor` and `u_base` are untouched: a different protocol,
+all. The source image uniforms and `u_base` are untouched: a different protocol,
 still real uniforms.
 
 Membership in `wave_mats` is literally what makes a skin see the waves.

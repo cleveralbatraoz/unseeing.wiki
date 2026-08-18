@@ -271,13 +271,46 @@ or read the shared surface by name (`source.get("data_mat")`).
   wall while every cargo test, every gdUnit4 suite, and `./ci/pipeline.sh`
   stayed green.
 
-  Current evidence, measured 2026-08-17, PASS reproduced across a cold and a
-  warm boot: the fan lifts the divider's far face by **0.000** and its own
-  face by **0.161–0.314**; its shell lifts the walled image by **0.000** and
-  its own room by **0.125–0.314**; a tap lights its struck face by
-  **0.792**. Remove the source-keyed cut from `hearing_post.gdshader` and
-  the shell row reads **0.043** against a 0.02 floor — the check is not
-  vacuous.
+  Current evidence, measured 2026-08-18 on Mesa / Linux / Godot 4.7.1 (AMD
+  Radeon, Compatibility), **10 checks, PASS reproduced across a cold and a
+  warm boot**:
+
+  | check | reading | bound |
+  |---|---|---|
+  | fan lifts the divider's FAR face | 0.000 | < 0.02 |
+  | the same voice lifts its OWN face | 0.373–0.396 | > 0.05 |
+  | fan's SHELL lifts the walled image | 0.000 | < 0.02 |
+  | the same shell inside the fan's OWN room | 0.306–0.322 | > 0.05 |
+  | tap lights its own struck face | 0.780–0.792 | > 0.15 |
+  | tap flares the fan's outline behind the wall | 0.000 of its own image | < 0.10 |
+  | tap's reveal (with echoes) reaches the fan | 0.000–0.020 of its own image | < 0.10 |
+  | the fan's own body, ABSOLUTE, through one wall | 0.192–0.196 | 0.13 … 0.30 |
+
+  None of these rows is vacuous, and each was proven so by breaking the law
+  it guards. Remove the source-keyed cut from `hearing_post.gdshader` and
+  the shell row reads **0.043** against a 0.02 floor. Delete the muffle from
+  `data_xray.gdshader` — `source_image(reveal_at(...), u_source_volume,
+  1.0)` — and the absolute row reads **0.659** against a 0.30 ceiling,
+  which is the hand-derived `0.75 × 0.867` of a source drawn whole through a
+  wall.
+
+  **Two of these rows are ratios, and that is deliberate.** The two leak
+  checks were absolute deltas until 2026-08-18, and they had silently become
+  **unfailable**: when the wall muffle became a multiplier over the whole
+  acoustic image rather than a floor under it, every reading on the fan
+  shrank by 3.3×, while the hand-derived floors 0.12 and 0.08 stayed where
+  they were. The largest delta a full-strength leak could then produce was
+  `0.867 × (0.30 − 0.225) = 0.065` — under both floors. A leak check that
+  cannot fail is worse than no leak check, and a ratio of the fan's own
+  standing image is scale-free and cannot rot that way.
+
+  The **absolute** row exists for the failure the deltas and ratios are all
+  blind to by construction: a factor common to both halves cancels, so none
+  of them can see a source's standing image vanish or double. It catches an
+  instance uniform that never reached the GPU — a renamed constant, a push
+  that stopped happening — which no unit test can, because the suites and
+  the debug observer read those uniforms back through the *same* names that
+  would have been renamed.
 
   Do **not** cite the older 0.263 / 0.165 / 0.000 readings. All three were
   absolute readings of a *swept* source rather than deltas — the fan's cone
@@ -292,11 +325,25 @@ or read the shared surface by name (`source.get("data_mat")`).
   knowing before trusting a green run: `_peak_r` clamps an off-screen sample
   to the black border (the aim is re-applied every frame, because the player
   rewrites its own camera rotation each tick and a single `look_at` drifts);
-  a reading of a swept source must outlast its sweep (the same correct build
-  measured 0.392, 0.000 and −0.020 on consecutive runs before the window was
-  widened); and a delta is honest only if the world holds still between its
-  halves — so the hero never moves inside one, since a teleport emits a
-  footstep, and the level's creatures are silenced for the run.
+  a reading of a swept source must outlast its sweep; and a delta is honest
+  only if the world holds still between its halves — so the hero never moves
+  inside one, since a teleport emits a footstep, and the level's creatures
+  are silenced for the run.
+
+  The sweep window is a **duration on the simulated clock**
+  (`SWEEP_SECONDS = 12.0`), never a frame count, and the hero's **pose** is
+  re-applied every sampled frame alongside their aim. Both were learned the
+  same way. The fan's head oscillates as `sin(t × 0.55)`, a period of
+  11.42 s, so any window shorter than that can land wholly in a phase where
+  the beam points elsewhere: as 200 frames (≈3.3 s at 60 fps) a POSITIVE
+  control read **0.000** on one boot and 0.322 and 0.310 on the next two,
+  and the probe's own frame rate is set by the full-framebuffer readback it
+  performs every frame, so a fixed frame count is a different slice of the
+  sweep on every machine. Widening it to a real 12 s then exposed the
+  second half: the hero is a `CharacterBody3D` running its own physics, and
+  over a window that long it drifts out from under the sample points
+  entirely — holding only the aim left the tap control reading 0.000 and the
+  fan's body 0.000 while an outline point saturated at 1.000.
 
 Every behaviour change starts with a test. Each commit is green: the test
 and the code that makes it pass land together.

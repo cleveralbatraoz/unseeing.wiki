@@ -61,7 +61,7 @@ pub trait SoundSource {
     fn oids(&self) -> &'static [f64];         // the flat ids it paints its limbs with
     fn inject(&mut self, pulses: Gd<RefCounted>, skin: Gd<Material>);
     fn advance(&mut self, t: f64);            // clockwork + emit whatever falls due
-    fn set_image(&mut self, image: f64);      // standing silhouette strength
+    fn set_image(&mut self, image: SourceImage);  // volume AND wall muffle, apart
     fn sweep_margin(&self) -> f64 { 0.0 }     // how far moving parts swing
                                               // past the sampled pose
 }
@@ -152,15 +152,33 @@ depth test can never hide them behind the world — while two sources still
 resolve against each other by true distance — and whose reveal is
 
 ```glsl
-float reveal = max(reveal_at(v_world), u_source_floor);
+float reveal = source_image(reveal_at(v_world), u_source_volume, u_source_muffle);
+// source_image(wave, volume, muffle) = clamp(muffle * max(wave, volume), 0, 1)
 ```
 
-`u_source_floor` is an **instance uniform**, computed once per frame per
-source by `WaveLevel::tick_sources`:
+**The order is the law**, and it was wrong until 2026-08-18. The level used
+to pre-multiply the two into a single `u_source_floor`:
 
 ```
 image = voice.volume.image() × SOURCE_THROUGH ^ (walls between eye and hub)
 ```
+
+which reached the skin as a FLOOR under `max(reveal_at(...), image)` — and a
+floor only ever competes. A source's hub is unwalled from its own body by
+construction, so `reveal_at` reads near full strength there however many
+walls stand between that source and the player: the `max` handed back the
+full strength and `SOURCE_THROUGH` was discarded. The documented
+0.30 / 0.09 / 0.027 ladder held only while the source happened to be silent,
+which for a running fan or radio is never.
+
+The two numbers are delivered apart now — `u_source_volume` and
+`u_source_muffle`, both instance uniforms, both computed once per frame per
+source by `WaveLevel::tick_sources` — and composed so the muffle multiplies
+the **whole** acoustic image, the standing silhouette and any wave washing
+the body alike. `rust/src/render/reveal.rs::source_image` is the pure law
+both sides answer to. With no wall between, `muffle` is 1.0 and the result
+is exactly the old `max`, so a source in the room you are standing in reads
+bit-for-bit as it always did.
 
 Both halves of "per instance" are load-bearing:
 
