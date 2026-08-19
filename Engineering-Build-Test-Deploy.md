@@ -512,6 +512,14 @@ got a chance to install the pinned toolchain itself. `rustup show` forces
 the provisioning first. This is the one place the shipped workflow diverges
 from the original design.
 
+Landed alongside this workflow, though unrelated to the bundle mechanism
+itself: both this file and `test.yml` had their `actions/checkout`,
+`actions/cache`, `actions/upload-artifact`, and `actions/download-artifact`
+pins bumped off Node-20-era `v4` tags (which triggered a "forced onto Node
+24" deprecation warning on every job) to their current Node-24-native
+versions (`checkout@v7.0.1`, `cache@v6.1.0`, `upload-artifact@v7.0.1`,
+`download-artifact@v8.0.1`).
+
 ### The bundle layout, and why it is exactly this
 
 Each build job packages its own already-built library through
@@ -563,9 +571,12 @@ is atomic across all five platforms. This was not just designed that way;
 it was confirmed by the first real run, where `macos-universal` failed and
 `publish` correctly never ran, leaving no partial or mismatched release
 behind. All five bundles are uploaded with `gh release upload --clobber` to
-a single tag, `engine-latest`, created once as a **prerelease** — deliberately
-so it never becomes the repository's "Latest release" badge, which stays on
-the real `vX.Y.Z` tags. There is no history of past bundles by design:
+a single tag, `engine-latest`, created once as a **prerelease** — deliberately,
+so this rolling, always-changing bundle can never claim the repository's
+"Latest release" badge. GitHub reserves that badge for the newest
+non-prerelease tag; marking `engine-latest` a prerelease keeps it
+permanently out of contention for that badge, whatever tag or tags end up
+holding it. There is no history of past bundles by design:
 `--clobber` replaces each platform's asset in place, so the download link at
 `https://github.com/cleveralbatraoz/unseeing/releases/tag/engine-latest`
 always matches whatever is currently on `main`. Real bundle sizes on the
@@ -582,15 +593,3 @@ as the `.gdextension` needs them, so this is the entire workflow.
 `tools/bootstrap.sh` / `.cmd` are unchanged and remain the separate path for
 a contributor who already has a working terminal and wants to build from
 source.
-
-### Also fixed here: the Node-20 deprecation warning
-
-Unrelated to the bundle mechanism but landed alongside it: both
-`.github/workflows/test.yml` and `release-engine.yml` had pinned
-`actions/checkout`, `actions/cache`, `actions/upload-artifact`, and
-`actions/download-artifact` at v4-era tags that still declare Node 20 and
-get silently forced onto Node 24 at run time — a deprecation warning on
-every single job, every single run. Repinned to the exact tags each action's
-own `action.yml` confirms as Node-24-native (`checkout@v7.0.1`,
-`cache@v6.1.0`, `upload-artifact@v7.0.1`, `download-artifact@v8.0.1`); none
-of the four changes either workflow's invocation shape.
