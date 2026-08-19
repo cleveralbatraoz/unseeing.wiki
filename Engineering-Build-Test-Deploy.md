@@ -633,17 +633,21 @@ drop the architecture suffix Godot defaults to (`unseeing`, not
 `unseeing.x86_64` / `unseeing.arm64`) since each architecture already ships
 in its own separately-named zip; Windows and macOS never had that suffix to
 begin with. Both `export_linux.sh` and `export_windows.sh` verify no stray
-`.pck` survived the embed — a real regression the guard has already caught
-once in this project's own CI (see below).
+`.pck` survived the embed — mutation-tested by actually flipping
+`embed_pck` back to `false` and confirming the guard fires with the exact
+`FAILED` line it's meant to raise, not merely written and assumed correct.
 
 **macOS is the one exception, deliberately**: `embed_pck` does not fold
-the `.pck` into a macOS `.app` bundle on this Godot version — proven by a
-real CI run, not assumed — and the whole problem the option solves doesn't
-exist there anyway, since a macOS export already ships as one
-double-clickable `.app` regardless of what sits inside its `Contents/`
-folder. `game/export_presets.cfg`'s macOS preset does not set
-`binary_format/embed_pck`; `tools/check_export_universal.sh` (the same
-per-file Mach-O sweep §9 doesn't need on other platforms) verifies the
+the `.pck` into a macOS `.app` bundle on this Godot version. That is not an
+assumption — a matching guard, briefly added to
+`tools/check_export_universal.sh`, caught the bundle still carrying
+`Unseeing.pck` on the very first real CI run, and was removed again once
+the cause was clear. The whole problem the option solves doesn't exist on
+macOS anyway, since a macOS export already ships as one double-clickable
+`.app` regardless of what sits inside its `Contents/` folder — so
+`binary_format/embed_pck` was dropped from the macOS preset rather than
+chased further. `tools/check_export_universal.sh` (the same per-file
+Mach-O sweep §9 doesn't need on other platforms) verifies the
 bundle carries `libunseeing_core.dylib` and that every Mach-O in it is
 universal, nothing more.
 
