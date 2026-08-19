@@ -19,16 +19,19 @@ Sources of truth: `rust/src/nodes/observer.rs` (the reader) and
 `rust/src/nodes/restorer.rs` (the writer);
 `rust/src/observe/{mod,pool,evict,ray,oids,reflect}.rs` and
 `rust/src/reproduce/{mod,blob}.rs` (all the law);
-`game/scripts/main.gd` (injection, and the env half of a restore);
+`rust/src/nodes/game.rs` (`UnseeingGame`, the composition root — injection,
+and the env half of a restore; the retired `main.gd` fell silent on the
+switchover);
 `game/tests/{observer_test,restore_test,restore_transaction_test}.gd` and
 `game/tests/data_skins_test.gd` (the pins);
 `game/tests/probe/restore_probe.gd` with `tools/restore_probe.sh` (the
-reproduction gate).
+reproduction gate); `tools/probe_visibility.sh` with the five probe scenes
+under `game/tests/probe/` (the rendered gate, [§8](#8-the-three-transports)).
 
-*Current as of the capture/restore merge (2026-08-11, commit `8793c87` on
-`main`): 293 cargo cases, 249 gdUnit4 cases across 29 suites. Constants
-quoted here are the shipped values; the file named beside each one wins if
-they ever disagree.*
+*Current as of the wall-law and reconstruction-guard merge (2026-08-19,
+commit `424e67a` on `main`): 568 cargo cases, 354 gdUnit4 cases across 32
+suites. Constants quoted here are the shipped values; the file named beside
+each one wins if they ever disagree.*
 
 ---
 
@@ -46,56 +49,61 @@ capabilities:
 > ### ⚠ `explain_ray` does NOT prove the shader is right.
 >
 > It is an oracle for **what Rust believes**, never for **what the screen
-> draws**. `explain_ray` re-runs `rust/src/sight.rs` (plus the two
-> transmission constants it reads from `rust/src/level_plan.rs`) and touches
+> draws**. `explain_ray` re-runs `rust/src/sight.rs` (plus the muffle law
+> `source_muffle` it calls in `rust/src/level_plan.rs`) and touches
 > no GLSL at all.
 >
-> **No gate in this repository asserts that the shaders are CORRECT.**
+> **No gate in the PIPELINE asserts that the shaders are CORRECT.**
 > `cargo test` and gdUnit4 never execute GLSL. The browser smoke gate
 > (`test/web_smoke.sh`, run from `ci/pipeline.sh`) *does* — it loads the real
 > wasm export in headless Chrome under SwiftShader
 > (`--enable-unsafe-swiftshader`), so every shader in the game genuinely
-> compiles and runs there. But all it then asserts is that the loader overlay
-> went away and that **at least 40 pixels** are brighter than 24
-> (`test/web_probe.py` fails on `lit < 40`, so exactly 40 passes). That catches a shader which fails to compile, or a
-> canvas that stays black. It catches nothing finer. A shader-only edit that
+> compiles and runs there. It asserts that the loader overlay
+> went away, that **at least 40 pixels** are brighter than 24
+> (`test/web_probe.py` fails on `lit < 40`, so exactly 40 passes), and — the
+> G-channel stage — that a `?gprobe` reload, which hides the hearing quad so
+> the data pass reaches the screen raw, shows **more than one** distinct
+> G level, which catches a `CUSTOM0` binding that died wholesale. That is a
+> shader which fails to compile, a canvas that stays black, and a dead label
+> lane. It catches nothing finer. A shader-only edit that
 > leaves `sight.rs` untouched can make the picture badly wrong while every
-> gate stays green.
+> pipeline gate stays green.
 >
 > The sibling pin `test_pool_slab_test_mirrors_the_rust_reference`
 > (`game/tests/data_skins_test.gd`) compares the shader **as text**, via
-> eight `String.contains` assertions. A substring pin is structurally blind
-> to *inserted* code, and it names none of these constructs in
-> `game/shaders/pulse_pool.gdshaderinc`:
+> `String.contains` assertions. The wall-law campaign widened it — it now
+> names the graze window, the axis-parallel branch (`abs(d[k]) < 1e-6`),
+> the per-wall `wall_contains(u_walls[i], from, u_wall_y[i])` birth-wall
+> skip, the NaN-blocking `!(wall_entry(from, to, rect, yspan) > 1.0)`
+> negation, the `wall_empty` refusal and the `wall_near` early out — but a
+> substring pin is structurally blind to *inserted* code, and it still
+> names none of these constructs in `game/shaders/pulse_pool.gdshaderinc`:
 >
 > - the `for (int k = 0; k < 3; k++)` slab-loop bound
-> - the `t0 > t1` early return
-> - the `lo`/`hi` rect packing from `rect.xy` / `rect.zw`
+> - the `t0 > t1` early return inside it
+> - the `lo`/`hi` slab packing (`vec3(rect.x, yspan.x, rect.y)` and its twin)
 > - the **Z half** of `wall_near` (only the X half is pinned)
-> - the axis-parallel branch body (the `abs(d[k]) < 1e-6` case)
 > - the `i >= u_wall_count` loop breaks
 >
 > Concretely: narrow that slab loop to `k < 2` and every wall in the game
 > becomes infinite along Z. `cargo test` stays green, gdUnit4 stays green,
-> the smoke gate still finds a lit canvas, `explain_ray` keeps
-> answering correctly — and the screen is ruined. **If Rust and the screen
-> disagree, this layer will side with Rust and tell you the shader is fine.**
+> the smoke gate still finds a lit canvas and its G levels, `explain_ray`
+> keeps answering correctly — and the screen is ruined. **If Rust and the
+> screen disagree, this layer will side with Rust and tell you the shader is
+> fine.**
 >
-> Closing this needs one of two things, neither of which exists yet: a
-> **rendered probe** that compares `explain_ray`'s prediction against actual
-> pixels for the same camera ray, or a **checksum pin** on the include's
-> normalized source, so *any* edit — inserted, deleted or reordered — forces
-> a deliberate re-pin instead of a silent pass.
->
-> Note what is *already* there for the first option:
-> `game/tests/probe/occlusion_probe.gd` reads the framebuffer back
-> (`get_viewport().get_texture().get_image()`), projects world points to
-> pixels with `unproject_position`, and samples brightness; and
-> `tools/probe_visibility.sh` boots it windowed at a fixed size through
-> `game/override.cfg` as a warm-boot pair whose two verdicts must agree.
-> **The harness exists — the comparison against `explain_ray` does not.**
-> Extend that probe; do not rebuild it. The full structured version is the
-> pixel layer, which is Plan 2 ([§13](#13-what-is-not-built)).
+> What stands against that today is the **rendered probe suite**
+> (`tools/probe_visibility.sh`, [§8](#8-the-three-transports)): five scenes
+> on a real GPU that measure the data channel and gate the occlusion law on
+> actual pixels, at points `explain_ray` vouches for. It is deliberately
+> **on demand, outside `ci/pipeline.sh`** — headless CI renders nothing —
+> so a break of this class is caught only when someone runs it. The
+> *general* closure still does not exist in either of its two shapes: a
+> per-ray comparison of `explain_ray`'s prediction against pixels (the
+> 2026-08-11 pixel-oracle spec, [§13](#13-what-is-not-built)), or a
+> **checksum pin** on the include's normalized source, so *any* edit —
+> inserted, deleted or reordered — forces a deliberate re-pin instead of a
+> silent pass. Extend the suite's probes; do not rebuild them.
 
 Everything else on this page is trustworthy in the way the tests below pin
 it. This one is not, and no passing gate will tell you so.
@@ -116,27 +124,22 @@ walks the subsystem restore doors in one fixed order, and then asks the
 **observer** to read the world it just wrote ([§11](#11-the-restore-transaction)).
 
 The composition root builds both exactly as it builds `HeroBody` and
-`WaveLevel` (`game/scripts/main.gd`):
-
-```gdscript
-observer = WaveObserver.new()
-observer.inject(level, player.camera)
-observer.inject_hero(player)
-observer.inject_body(hero)
-add_child(observer)
-
-restorer = WaveRestorer.new()
-restorer.inject(level, player, hero, observer)
-add_child(restorer)
-```
+`WaveLevel`. That root is now itself a Rust node — `UnseeingGame`
+(`rust/src/nodes/game.rs`), which `main.tscn` boots directly since the
+switchover retired `main.gd` — and its `ready()` allocates the observer,
+calls `inject(level, camera)`, `inject_hero(player)` and
+`inject_body(hero)`, then allocates the restorer and hands it
+`inject(level, player, hero, observer)`, in that order, before either
+enters the tree.
 
 Every handle is optional and re-checked on every call, on both nodes. The
 wave pool is deliberately *not* injected separately — the level already has
 it, and two references to one pool could disagree. Both nodes reach it
 through `WaveLevel::pulse_handle()` and the shared `pulse_core()` helper,
 accepting either a `WaveCore` directly (as a suite hands one over) or the
-GDScript `Pulses` shim, via its public `core()` accessor
-(`game/scripts/pulses.gd`). **The restorer writes through the same handle
+GDScript `Pulses` shim, via its public `core()` accessor — a test-facing
+fixture now, at `game/tests/pulses.gd`, since the shipped path talks to
+`WaveCore` directly. **The restorer writes through the same handle
 the observer reads through**, on purpose: two ways of finding one pool is
 exactly how a restore ends up writing into a core nobody is rendering from.
 
@@ -204,7 +207,7 @@ fetch the arguments.
 | `wall_truncated` | `true` once the table has reached `MAXW = 32` (`rust/src/sight.rs`), because walls may then have been dropped |
 | `camera` | `{position, forward, fov}` — `forward` is the negated third basis column, since a Godot camera looks down its own −Z; `fov` is the vertical angle in degrees, without which a reader cannot work out what should be on screen |
 | `spawn` | `{position, yaw}` — where the hero woke, lifted to capsule height. The one landmark every other world coordinate is read against, and the only place it is published |
-| `hero` | `{position, velocity, yaw, pitch, last_tap, tap_target, tap_queued, queued_waves}` — the hero bound at the same instant as the pool: body transform and velocity, the eye's pitch, the cane's clocks, the queued-intent flag, and the wave out-tray (each entry keyed `type`/`at`/`max_r`/`speed`/`gain`/`echoes`/`normal`, the same vocabulary as the player's own `queued_waves()`). Injected separately via `inject_hero(player)` (`game/scripts/main.gd`); **absence is named, not refused** — no player, a freed player, or a camera-less player all omit the key and push `"hero"` into `unknown`, deliberately unlike the camera (see [§4](#4-the-refusal-contract)): the hero is additive equipment, the eye is not |
+| `hero` | `{position, velocity, yaw, pitch, last_tap, tap_target, tap_queued, queued_waves}` — the hero bound at the same instant as the pool: body transform and velocity, the eye's pitch, the cane's clocks, the queued-intent flag, and the wave out-tray (each entry keyed `type`/`at`/`max_r`/`speed`/`gain`/`echoes`/`normal`, the same vocabulary as the player's own `queued_waves()`). Injected separately via `inject_hero(player)` (`rust/src/nodes/game.rs`); **absence is named, not refused** — no player, a freed player, or a camera-less player all omit the key and push `"hero"` into `unknown`, deliberately unlike the camera (see [§4](#4-the-refusal-contract)): the hero is additive equipment, the eye is not |
 | `unknown` | the names of every field that could not be observed |
 
 > ### `slot_scan_limit` is a BOUND, not a count
@@ -242,7 +245,8 @@ passed while the drain has not run, deliberately: clamping at zero would hide
 how late a late echo is.
 
 Each **source** carries `name`, `position`, `volume`, `reach`, `cadence`,
-`next_emit`, `walls_to_eye`, `source_floor`, `slot_pressure`. `cadence` is the
+`next_emit`, `walls_to_eye`, `source_volume`, `source_muffle`,
+`slot_pressure`. `cadence` is the
 interval the gate books by, read live off the designer's knob; `next_emit` is
 the appointment it is holding, on the same simulated clock. A gate that
 **cannot** fire — a non-positive or non-finite interval, or a source that
@@ -251,18 +255,24 @@ sitting on (see [§5](#5-the-unknown-grammar)). Between them they answer "the
 fan has gone quiet", which otherwise could only be answered by waiting to see
 whether it stayed quiet.
 
-The split between `walls_to_eye` and `source_floor` is deliberate and worth
-understanding:
+The split between `walls_to_eye` and the `source_volume`/`source_muffle`
+pair is deliberate and worth understanding:
 
 - `walls_to_eye` is a **question**, asked here against the same `sight`
   oracle the shaders transliterate.
-- `source_floor` is **state**, read straight back off the source's limb
-  (`get_instance_shader_parameter`), because `WaveLevel::tick_sources`
-  composed it and pushed it. Recomputing `volume × muffle` at the boundary
+- `source_volume` and `source_muffle` are **state**, the two instance
+  uniforms of the same names (`u_source_volume`, `u_source_muffle`) read
+  straight back off the source's limbs (`standing_image`,
+  `get_instance_shader_parameter`), because `WaveLevel::tick_sources`
+  composed them and pushed them. They are reported **apart** because the
+  renderer consumes them apart — the shader forms
+  `muffle * max(wave, volume)` per fragment
+  (`render::reveal::source_image`, callable as
+  `WaveCore.compose_source_image`), so a product the observer formed at
+  the boundary would be a number no shader is holding. The old single
+  `source_floor` product died with that law; recomputing either half here
   would put the same rule in two places, and the two would agree right up
-  until the frame they mattered — a frozen world, a stalled `_process`, a
-  term added to one of them — while the observer went on confidently
-  reporting a number no shader was holding.
+  until the frame they mattered.
 
 The **eviction rule** and the pool contract itself are on
 [Waves](Mechanics-Waves); this page does not restate them.
@@ -279,10 +289,14 @@ Pure re-computations over modules that are already deterministic. None of
 them mutates anything — see [§7](#7-observation-never-mutates).
 
 **`explain_ray(from: Vector3, to: Vector3) -> Dictionary`** — what the walls
-do to one sight line. Returns `from`, `to`, `wall_top` (`level_plan::WALL_H`
-= 3.0), `camera_crossings`, `source_crossings`, `wave_transmission`,
-`source_transmission`, and a `walls` array of per-wall verdicts
-(`index`, `name`, `rect`, `crossed`, `contains_origin`). A wall answers by
+do to one sight line. Returns `from`, `to`, `camera_crossings`,
+`source_crossings`, `prop_crossings`, `visible_air`, `first_wall`,
+`wave_transmission`, `source_transmission`, and a `walls` array of per-wall
+verdicts (`index`, `name`, `rect`, `span`, `crossed`, `contains_origin`).
+There is no single `wall_top` any more: each verdict carries its own world-Y
+sweep in `span` — the `u_wall_y` lane — because an occluder now carries the
+span of the box it stands for, so a lifted wall and a floor-standing one no
+longer share one answer. A wall answers by
 the name it has in `game/scenes/level_01.tscn`.
 
 The names are read off the wall handles the level kept **when it derived the
@@ -294,23 +308,39 @@ dynamic-cast probe per node, per sight line.) The handles are live: a renamed
 wall reports its new name, and a wall freed since derivation keeps its slot
 under a `<freed wall N>` placeholder rather than shifting everyone after it.
 
-The two crossing counts differ **only** on the birth wall — the camera
+The two wall-crossing counts differ **only** on the birth wall — the camera
 occluder counts every wall, the source occluder skips the one that contains
 the origin. That asymmetry is the reason a tap struck flush on a wall still
 lights that wall's near face; it is documented on
 [Waves §4](Mechanics-Waves). `wave_transmission` is `sight::reveal_visibility`
 applied to `sight::blocked_from` — the SAME predicate the shipped shader
-asks, composed the same way round, rather than an equivalent restatement of
+asks (`wall_blocked_from`), composed the same way round, rather than an
+equivalent restatement of
 it — so `1.0` with a clear line, `0.0` behind any wall, for every kind
 alike, never a fraction. `source_crossings` is reported beside it because a
 reader debugging a sight line still wants to know how many walls stand
 there, even though the law stops caring after the first. Meanwhile
-`source_transmission`
-is still `SOURCE_THROUGH^n` keyed to `camera_crossings`. The two answer
+`source_transmission` is the engine's own `level_plan::source_muffle`
+**called**, not restated: `SOURCE_THROUGH` per wall over `camera_crossings`
+and `prop_through` per prop over `prop_crossings` — the solids
+`spans_the_corridor` refused, which stop no wave but each dim a standing
+image, and which are the only thing that explains a source reading muffled
+with zero walls crossed. The transmissions answer
 different questions off different occluders and neither composes with the
 other. (Before 2026-08-14 this field was named `hum_transmission` and read
 `HUM_THROUGH^n`; the rename tracks the law's change, not just its name —
 see [Waves §4](Mechanics-Waves).)
+
+`visible_air` and `first_wall` are the ring-cut law made answerable: HOW FAR
+the eye sees air along this ray, in metres — the whole way to the lit point,
+or only as far as the nearest wall it enters (`sight::visible_air`) — and
+which wall ended it, as an index into `walls` (`-1` when nothing did). The
+cut is a **distance, never a flag**, because the hearing pass clips a
+shell's ring at the wall it enters rather than merely deciding blocked or
+clear; this is the law that already shipped as a visible defect — rings
+drawn through a wall over an x-rayed source — and a maintainer asking "why
+did my ring vanish at this pixel" had no structured answer for exactly the
+law most likely to have eaten it.
 
 **Read [§1](#1-the-one-rule-and-the-one-thing-this-tool-cannot-do) before
 using this for a shader bug.**
@@ -410,11 +440,12 @@ pixels*, it is Plan 2 and nobody has built it — and the 2026-08-11
 pixel-oracle spec deliberately defers the digest in favour of the oracle
 comparison alone (see [§13](#13-what-is-not-built)).
 
-What does exist, and is not part of this layer, is a **hand-rolled pixel
-probe**: `game/tests/probe/occlusion_probe.gd` reads a viewport back and
-samples a handful of projected points, driven windowed by
-`tools/probe_visibility.sh`. That is a spot check with a human-chosen point
-list, not a structured reduction — but it is the machinery Plan 2 should
+What does exist, and is not part of this layer, is the **rendered probe
+suite** ([§8](#8-the-three-transports)): five windowed scenes driven by
+`tools/probe_visibility.sh`, of which `game/tests/probe/occlusion_probe.gd`
+reads the framebuffer back and gates eleven checks at hand-chosen projected
+points. Hand-chosen is the operative word: a point list, not a structured
+reduction — but it is the machinery Plan 2 should
 grow from. See [§13](#13-what-is-not-built).
 
 ### 3.5 Capture
@@ -435,7 +466,7 @@ none of it reaches a snapshot:
 | `sources` | `name` and `next_emit`, and nothing else: everything else about a source is designer-authored and already in the scene, so the blob **names** sources rather than describing them |
 | `hero` | the snapshot's hero group plus `viewmodel` — ten fields (`ViewmodelCapture`, `rust/src/viewmodel.rs`) including the footstep clock `step_t` and the shoe alternation `step_side`. That group lives on `HeroBody`, which is why the observer needs a third injection to capture at all |
 | `cats` | each cat's whole private life (`WaveCat::capture_state`): the brain's two PCG words, roam rect and state-machine variant with its payload; the gait's phase, amplitude, four planted paws, four aims and four swing flags; the five-node tail; the last-built pose; the presence cadence's appointment, `sit`, `sim_t` and `last_pos` |
-| `env` | the nine fields the composition root owns in GDScript and no Rust node can see — [§10.3](#103-the-env-contract) |
+| `env` | the nine fields the composition root owns on its own node and no injected handle can see — [§10.3](#103-the-env-contract) |
 | header | `format_version`, `level_scene`, and the state `hash` ([§10.1](#101-the-format-and-the-hash)) |
 
 **Strictly STRICTER.** There is **no `unknown` array in a blob.** A report
@@ -457,7 +488,7 @@ state a snapshot would have reported as an omission instead:
 | `the hero body never built its viewmodel — the game is not running` | an uninjected `HeroBody` refused to build. A default pose would restore a walker mid-stride as one standing still |
 | `a level cat was never built — capture refuses a defaulted cat (<name>)` | a defaulted cat is a cat with a different life |
 | `a source holds no beat appointment — the level has not ticked (<name>)` | see below |
-| `the env group is missing or malformed: <key>` | the one group no type signature guards, so the refusal names the **key**, not the group — and wears this grammar rather than the codec's dotted-path one, because the reader who has to fix it is looking at `main.gd::capture_env` ([§10.2](#102-the-json-boundary-and-its-three-hazards)) |
+| `the env group is missing or malformed: <key>` | the one group no type signature guards, so the refusal names the **key**, not the group — and wears this grammar rather than the codec's dotted-path one, because the reader who has to fix it is looking at `UnseeingGame::capture_env` (`rust/src/nodes/game.rs`) ([§10.2](#102-the-json-boundary-and-its-three-hazards)) |
 
 A **source with no appointment** is the sharpest of those, and it is not a
 harmless zero: restoring it would leave the cadence gate to book a fresh
@@ -497,7 +528,7 @@ the blob's own hash would agree with itself no matter what the world holds.
 
 `env_after` is the composition root's env group taken **after** it applied
 the blob's env half. Callers do not build that themselves — they call
-`main.gd::restore_blob(blob)`, which owns the whole choreography
+`UnseeingGame.restore_blob(blob)`, which owns the whole choreography
 ([§11](#11-the-restore-transaction)). The order, the refusal semantics and
 the proof are that section; this is only where the verb lives.
 
@@ -554,9 +585,10 @@ looks, are measured *from the eye*. Without one the observer would have to
 invent an eye at the origin — and a plausible wrong number is the most
 dangerous answer of all. This is the one rule, not an exception to it.
 
-`source_floor` is **not** one of those quantities, and the reason string does
-not claim it is: the standing image is read straight back off the source's own
-limbs and would be reportable with no camera in the scene at all. It is
+The standing image (`source_volume`/`source_muffle`) is **not** one of those
+quantities, and the reason string does not claim it is: both halves are read
+straight back off the source's own
+limbs and would be reportable with no camera in the scene at all. They are
 refused along with everything else purely because a snapshot is
 all-or-nothing by design. A refusal that misnames its own cause sends a reader
 hunting the wrong system, which is the same failure this layer exists to
@@ -581,16 +613,17 @@ observed, the grammar is different and stricter:
 > snapshot's `unknown` array.** It is never reported as zero.
 
 Zero is a value this game can genuinely be in. A flicker of 0.0 is a mood; a
-`source_floor` of 0.0 is a source muffled to silence. Reporting either as
+`source_muffle` of 0.0 is a source walled to silence. Reporting either as
 zero when it was in fact never pushed would be exactly the vacuous pass the
 layer exists to prevent.
 
-Today's four members:
+Today's five members:
 
 | name in `unknown` | meaning |
 |---|---|
 | `flick` | the world skin's material could not answer `u_flick` — an unbound skin, or a level no frame has ever run over |
-| `sources[N].source_floor` | source `N`'s limbs have never been pushed a `u_source_floor`, because no frame has driven `tick_sources` yet |
+| `sources[N].source_volume` | source `N`'s limbs have never been pushed a `u_source_volume`, because no frame has driven `tick_sources` yet |
+| `sources[N].source_muffle` | the same for `u_source_muffle`. The two halves are pushed together by one call (`SourceRig::set_image`), so one absent and the other present is a bug — which is why each is named independently rather than averaged into one flag |
 | `sources[N].next_emit` | source `N`'s cadence gate is holding no appointment it can keep — a non-positive or non-finite interval, or a source that never built. The stale date it is sitting on would read as a real one |
 | `hero` | no player was injected, the injected player has been freed, or its camera has not been built — a pitch invented for an eyeless hero would be a guess, so the group is all-or-nothing ([§3.1](#31-snapshot)) |
 
@@ -751,6 +784,39 @@ pixel layer. Digest could not run here even if it existed, for the same
 reason `tools/probe_visibility.sh` sits deliberately outside the pipeline:
 headless renders nothing.
 
+### The rendered gate
+
+`tools/probe_visibility.sh` is the pixel-side sibling of everything above:
+five probe scenes on a real GPU, run **on demand and deliberately outside
+`ci/pipeline.sh`**. It writes `game/override.cfg` for a fixed 1280×720
+window (the only way to beat the fullscreen project setting; the file is
+removed however the script ends, and a pre-existing one is refused rather
+than clobbered), seeds with `UNSEEING_SEED=1` — **never** `UNSEEING_DEMO`,
+whose scheduled tap fires near the sample points — and runs every scene
+TWICE under the warm-boot law: the first boot after a shader edit compiles
+subtly different GL programs than every boot after it, so only a reproduced
+verdict counts. The scenes, in run order:
+
+| scene | what it measures or gates |
+|---|---|
+| `channel_probe` | the FORMAT question: the data channel is RGB10_A2, measured by writing two values one candidate step apart and amplifying their difference inside the shader, where the precision still exists. Gates that the one step the renderer derives its tolerance from (`WaveCore.channel_worst_step`) separates at every base it can reach |
+| `platform_probe` | RESOLUTION: a nine-band spatial ladder of step sizes, base sweeping down the frame, so ONE screenshot answers every step at every base — the same scene is screenshot-driven on the web (`tools/measure_web_platform.sh`). The smallest step that survives everywhere is **1.25 nominal codes** on Mesa/AMD, which is what `render/channel.rs` pins as `WORST_STEP_CODES`. This replaced the old seventeen-base sweep, whose subsample missed the two bases in 649 where a nominal 10-bit step collapses |
+| `tap_error_probe` | ACCURACY, a different question: how far ONE value moves through the channel, swept dense across it. Prints the safe floor per tolerance — the measurement `TRANSFER_FLOOR` = 0.4484 (`render/channel.rs`) records, and the reason distance is packed into `[SAFE_FLOOR, 1]` rather than `[0, 1]` — and **gates live** that a usable band exists and that the worst in-band error stays inside the composed reconstruction guard, read through the `recon_guard_codes` door rather than pasted |
+| `depth_texture_probe` | the depth texture is LIVE on desktop GL and an always-on-top fragment reads back inside the acoustic-image band (`SOURCE_BAND` = 1e-3, `render/depth.rs`), so the hearing pass may OR a depth test with the wall-table inference. WebGL2 is still unmeasured, which is why the OR degrades to the old inference and never to worse |
+| `occlusion_probe` | the wall law on actual pixels: **eleven checks** — deltas across the fan's own voice, ratios of its standing image, and one absolute window — with positive controls on both sides (the same voice that must light nothing through the divider must light its east face, and the shell that must not cross into the hero's air must be drawn in its own room), at points whose crossing counts `explain_ray` vouches for. Proven to fail against the pre-fix shell law (0.043 against a 0.02 floor); the tapped-wall flare the reporter saw hard-gates here as well |
+
+The numbers those gates turn on are served through **contract doors on
+`WaveCore`** (`rust/src/ffi.rs`) — one derivation read from both ends, in
+the same spirit as `ray_fan_size()`, so no probe or suite carries a pasted
+literal that goes stale when a constant is retuned:
+
+| door | serves | who reads it |
+|---|---|---|
+| `dist_safe_floor` | `render::channel::SAFE_FLOOR` = 459/1023 — the bottom of the band distance is packed into, at or above the measured `TRANSFER_FLOOR` by less than one code, leaving `BAND` = 55.1% of the channel | `shader_contract_test` holds the GLSL twin `DIST_SAFE_FLOOR` against it; `tap_error_probe` scopes its in-band measurement above it |
+| `dist_recon_bias` | `render::channel::quantum` at the shipped `DIST_PACK_RANGE` — the one-quantum (0.0887 m) pull toward the eye that `probe_distance` applies to every reconstructed wall-test endpoint, in both languages | `shader_contract_test` holds the GLSL `DIST_RECON_BIAS` derivation against it |
+| `recon_guard_codes` | `render::channel::guard_codes` — the composed guard, bias plus `sight::RECT_SHRINK` = 0.05 at the band's gain: **1.955 codes** at the shipped constants, against a recorded worst in-band error of 1.6 | `tap_error_probe` gates its live measurement against it |
+| `silhouette_knee` | `render::silhouette::SilhouetteKnee::shipped()` — the outline knee **in metres** of depth step (0.48, 1.2), pushed as `u_sil_knee` | `wiring_test` holds the pushed uniform against the derivation; `shader_contract_test` pins the unit |
+
 ### The live loop
 
 The cycle is fixed, and freeze-then-step is what makes it trustworthy —
@@ -768,7 +834,7 @@ screenshot      LAST RESORT ONLY
 
 **A captured instant is a checkpoint, not a report.** Write the blob to a
 file and a later session — or the next leg of the same investigation — can
-put the world back into it with `main.gd::restore_blob` and try a different
+put the world back into it with `UnseeingGame.restore_blob` and try a different
 input from the same starting state, instead of replaying two hundred frames
 and hoping they land the same way ([§10](#10-the-blob),
 [§11](#11-the-restore-transaction)). The freeze is already the loop's first
@@ -813,7 +879,8 @@ question is genuinely about the shader ([§1](#1-the-one-rule-and-the-one-thing-
 
 ## 9. Determinism: `--fixed-fps`
 
-`game/scripts/main.gd` accumulates `now += dt` from **real frame deltas**.
+`UnseeingGame` (`rust/src/nodes/game.rs`, `advance_clock`) accumulates the
+clock from **real frame deltas**.
 The clock is simulated, never wall time — but it is a function of how long
 each frame actually took, so two runs of the same scenario do not produce
 bit-identical clocks.
@@ -836,8 +903,8 @@ failure, never a pass; the probe refuses an unseeded run outright.
 
 The seed is its own switch: `UNSEEING_SEED` (or `?seed` on web) seeds the
 flicker WITHOUT arming the 4-second demo tap that would contaminate the
-pool; `UNSEEING_DEMO`/`?demo` still seed too (`game/scripts/main.gd`,
-`_seed_armed()`).
+pool; `UNSEEING_DEMO`/`?demo` still seed too (`rust/src/nodes/game.rs`,
+`seed_armed`).
 
 > ### ⚠ `JSON.stringify`'s full precision does not reach vectors
 >
@@ -1009,13 +1076,16 @@ blob field is a value handed back to the caller that asked for it, not a
 node coming up half-wired. The one exception is the **env group** handed
 straight to `capture()`, which wears the `the env group is missing or
 malformed: <key>` grammar instead of a dotted path, because the reader who
-has to fix it is looking at `main.gd::capture_env` rather than at a file.
+has to fix it is looking at `UnseeingGame::capture_env` rather than at a file.
 
 ### 10.3 The env contract
 
-Nine fields of a blob belong to no Rust node at all: they are the
-composition root's own state, in GDScript, where no observer could reach
-them. `main.gd::capture_env()` produces them and `main.gd::apply_env()`
+Nine fields of a blob belong to no subsystem the observer is injected
+with: they are the composition root's own state — `UnseeingGame`'s fields
+(`rust/src/nodes/game.rs`) since the switchover carried `main.gd` into the
+engine layer — so no injected handle can reach
+them. `UnseeingGame::capture_env()` produces them and
+`UnseeingGame::apply_env()`
 puts them back — the same nine, in the same shape.
 
 | key | what it is |
@@ -1030,12 +1100,14 @@ stream **every frame**, so a restored world whose flicker RNG sits one draw
 behind diverges from the original on the very next frame, silently and
 forever.
 
-> ### ⚠ GDScript must take its env from `env_of`, and must never read a float out of a blob
+> ### ⚠ The env comes from `env_of`, and nothing may read a float out of a blob by hand
 >
 > `WaveObserver.env_of(blob) -> Dictionary` parses the blob's env group and
 > hands back **native** values — real floats, a plain int for the stream
-> position — that `apply_env` only has to assign. The text-to-float step
-> stays in Rust because GDScript cannot do it without losing bits: measured
+> position — that `apply_env` only has to assign. The shipped caller is
+> `UnseeingGame::restore_blob` itself now, but the rule binds every
+> GDScript probe or suite that touches a blob just as hard, because
+> GDScript cannot do the text-to-float step without losing bits: measured
 > on this build, `String.to_float` is not correctly rounded (it reads
 > `"0.016666666666666666"` back one ULP from 1/60), drops the sign of
 > `"-0"`, and reads `"NaN"` as zero — hazard 3 again, from the other side.
@@ -1044,7 +1116,7 @@ forever.
 >
 > The env group handed *to* `capture()` travels the opposite road and is
 > **native by design**: it is passed straight across the boundary in the
-> same process, so rendering it as text in GDScript would be the very
+> same process, so rendering it as text on the way would be the very
 > rounding this format exists to avoid. One parser reads both, told which
 > spelling to expect (`Floats::{Native, Text}`).
 
@@ -1182,22 +1254,18 @@ agrees with the blob.
 >
 > The composition root does roll back the half it owns: `restore_blob`
 > re-applies the previous env on a refusal, so a header refusal cannot
-> leave the script holding the blob's clock and the blob's flicker — a world
+> leave the root holding the blob's clock and the blob's flicker — a world
 > dated at an instant nothing else in it has ever been at.
 
-### The GDScript half: `main.gd::restore_blob`
+### The composition root's half: `UnseeingGame::restore_blob`
 
 A blob has two halves owned by different layers, and one call joins them
-(`game/scripts/main.gd`):
-
-```gdscript
-var was_paused := get_tree().paused
-get_tree().paused = true            # state must not move between the halves
-var env: Dictionary = observer.env_of(blob)      # natives, or a refusal
-var previous := capture_env()
-apply_env(env)                                    # the half no Rust node can write
-var verdict: Dictionary = restorer.restore(blob, capture_env())
-```
+(`rust/src/nodes/game.rs` — carried verbatim from the retired
+`main.gd::restore_blob`): freeze the tree first (state must not move
+between the halves), ask the observer's `env_of` for the env group as
+natives — or return its refusal untouched — keep the previous env for
+rollback, `apply_env` the blob's, then hand the whole blob to the restorer
+with `restore(blob, capture_env())`.
 
 It restores whatever pause state it found rather than thawing
 unconditionally — a restore inside the settings overlay's freeze must not
@@ -1299,9 +1367,12 @@ implementation. Specifically absent:
   reduction** of a pixel buffer to facts
 - the windowed **dump scene** and its NDJSON capture into `game/reports/`,
   with a decimation interval in the header
-- the **comparison** that would close the shader gap in
+- the **general comparison** that would close the shader gap in
   [§1](#1-the-one-rule-and-the-one-thing-this-tool-cannot-do): a probe
-  asserting rendered pixels against `explain_ray`'s prediction
+  asserting rendered pixels against `explain_ray`'s prediction per ray.
+  The rendered gate's occlusion probe ([§8](#8-the-three-transports)) pins
+  eleven hand-chosen readings at points the oracle vouches for, which is
+  the narrow form of this; the structured form is still absent
 - lit fraction, per-oid pixel counts and bounding boxes,
   silhouette-versus-crease run counts, and melted-pair detection **from
   pixels** (`explain_oids` detects melted pairs from *geometry and ids*,
@@ -1315,7 +1386,7 @@ The spec's `view` group listed `breath` beside `now` and `flick`. It is not
 carried, and that is a decision rather than an oversight — recorded here
 because this layer's whole contract is that absence is NAMED.
 
-`u_breath` (`game/scripts/main.gd`) is pushed to the hearing-pass material
+`u_breath` (`rust/src/nodes/game.rs`) is pushed to the hearing-pass material
 alone, which the observer is not injected with, and it is a pure function of
 `now` that scales the mood vignette. It moves no wave, no geometry, no
 occlusion and no timing, so no bug this layer exists to diagnose can be caused
@@ -1335,9 +1406,9 @@ start over:
 
 | exists today | what it gives you |
 |---|---|
-| `game/tests/probe/occlusion_probe.gd` | `get_viewport().get_texture().get_image()`, `unproject_position` from world point to pixel, peak-brightness sampling with a small tolerance so a thin outline is not missed |
-| `tools/probe_visibility.sh` | writes and removes `game/override.cfg` for a fixed windowed size (the *only* way to beat the fullscreen project setting), `UNSEEING_DEMO=1` seeding, `caffeinate` on macOS, and the **warm-boot pair** law — two runs, both verdicts must agree |
-| `test/web_probe.py` | a dependency-free PNG reader and pixel counter over a DevTools screenshot |
+| `game/tests/probe/occlusion_probe.gd` | `get_viewport().get_texture().get_image()`, `unproject_position` from world point to pixel, peak-brightness sampling with a small tolerance so a thin outline is not missed — grown into eleven gated checks with positive controls ([§8](#8-the-three-transports)) |
+| `tools/probe_visibility.sh` | writes and removes `game/override.cfg` for a fixed windowed size (the *only* way to beat the fullscreen project setting), `UNSEEING_SEED=1` seeding (never `UNSEEING_DEMO` — its scheduled tap fires near the sample points), `caffeinate` on macOS, and the **warm-boot pair** law — two runs of each of its five scenes, both verdicts must agree |
+| `test/web_probe.py` | a dependency-free PNG reader and pixel counter over a DevTools screenshot, plus the `?gprobe` G-channel stage that reads the data pass raw |
 
 What Plan 2 adds on top of those is the **structure**: a reduction keyed by
 the object-id table this layer's snapshot already reports, rather than a
@@ -1383,10 +1454,10 @@ Everything on this page that will mislead you if you do not know it.
 
 | limit | where | consequence |
 |---|---|---|
-| **`explain_ray` cannot see the shader** | [§1](#1-the-one-rule-and-the-one-thing-this-tool-cannot-do) | a semantic GLSL-only edit passes every gate. The browser smoke gate *does* execute the shaders under SwiftShader, but only proves the canvas is not black — it catches a shader that fails to compile and nothing finer. The single most important line on this page. |
+| **`explain_ray` cannot see the shader** | [§1](#1-the-one-rule-and-the-one-thing-this-tool-cannot-do) | a semantic GLSL-only edit passes every PIPELINE gate. The browser smoke gate *does* execute the shaders under SwiftShader, but proves only that the canvas is not black and that the label lane carries more than one G level — a shader that fails to compile, a dead `CUSTOM0` binding, and nothing finer. The rendered probe suite ([§8](#8-the-three-transports)) is where such a break can show on real pixels, and it runs only on demand. The single most important line on this page. |
 | **f32/f64 precision bound** | [Waves](Mechanics-Waves) | slot times derive from the f32 public lanes while `PulsePool::emit` decides on the f64 shadow. Deliberate — the lanes are what the shader reads. Harmless below ~3 h of continuous session. |
 | **32 explanations remembered** | [§6](#6-the-physics-context-split) | a burst-firing client silently loses answers, and the refusal cannot say which of three causes fired. |
-| **Retired cargo fixtures** | `rust/src/sight.rs`, `rust/src/observe/ray.rs`, `rust/src/level_plan.rs` | `retired_map_rects()` / `retired_map_walls()` are a **retired 20 × 20 / 10-wall map**. The shipped scene is 28 × 28 with 19 walls (`game/scenes/level_01.tscn`). They were renamed from `shipped_rects()` precisely because the old name produced a false chain-of-custody claim: the counts agree only by coincidence, because two walls are byte-identical between the maps and the other nine real walls fall outside every test segment's bounding box. **Anyone reasoning about occlusion from those fixtures is reasoning about a map that no longer exists.** The map-truth test is `test_explain_ray_matches_the_pinned_crossing_counts` in `game/tests/data_skins_test.gd`, which runs against the real scene. |
+| **Retired cargo fixtures** | `rust/src/sight.rs`, `rust/src/observe/ray.rs`, `rust/src/level_plan.rs` | `retired_map_occluders()` / `retired_map_rects()` / `retired_map_walls()` are a **retired 20 × 20 / 10-wall map**. The shipped scene is 28 × 28 with 19 walls (`game/scenes/level_01.tscn`). They were renamed from `shipped_rects()` precisely because the old name produced a false chain-of-custody claim: the counts agree only by coincidence, because two walls are byte-identical between the maps and the other nine real walls fall outside every test segment's bounding box. **Anyone reasoning about occlusion from those fixtures is reasoning about a map that no longer exists.** The map-truth test is `test_explain_ray_matches_the_pinned_crossing_counts` in `game/tests/data_skins_test.gd`, which runs against the real scene. |
 | **Paused-tree space queries** | [§2](#2-the-two-nodes) | `ProcessMode::ALWAYS` relies on Godot servicing space queries while paused. Verified on 4.7.1 headless; one test guards it. |
 | **The hero's body is outside `explain_oids`** | [§3.3](#33-explain) | `HeroBody` hangs off the composition root, not the level, so the level's census cannot see it. It is the other occupant of the 0.7+ creature band, and no seam involving it is checkable from this layer. |
 | **`slot_scan_limit` is not a count** | [§3.1](#31-snapshot) | it spans dead slots under live ones and pins at 64 for a whole slot lifetime on the wrapping pool. Read `live_slots` for a census. |
@@ -1410,7 +1481,7 @@ the contract instead. A kind-0 tap at the origin with `max_r 6.0`,
 - **`cargo test`** — the pure modules under `rust/src/observe/` and
   `rust/src/reproduce/`, no Godot. The blob's own net is
   [§10.4](#104-the-two-pairs-of-twin-walks).
-- **`game/tests/observer_test.gd`** — 34 cases driving the real node: the
+- **`game/tests/observer_test.gd`** — 37 cases driving the real node: the
   refusals (including the *wording* of the no-camera one), the freed-handle
   paths, the `unknown` array, the scan-bound-versus-census split, the echo
   book and its countdown, the shipped level's object ids — swept source boxes,

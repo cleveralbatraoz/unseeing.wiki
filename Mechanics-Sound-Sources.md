@@ -19,6 +19,8 @@ Sources of truth: `rust/src/sound_source.rs` (the laws, pure),
 `rust/src/fan_wave.rs` + `rust/src/nodes/fan.rs`,
 `rust/src/radio_wave.rs` + `rust/src/nodes/radio.rs`,
 `rust/src/nodes/level.rs::tick_sources`,
+`rust/src/render/reveal.rs` (`source_image`, `PRESENCE`),
+`rust/src/render/detail.rs` (the detail knee, §7),
 `game/shaders/data_xray.gdshader`.
 
 ---
@@ -58,20 +60,34 @@ used in the same crate as the class, since `AsDyn` is a foreign trait.
 pub trait SoundSource {
     fn hub(&self) -> Vector3;                 // where waves are born, right now
     fn voice(&self) -> Voice;                 // volume, cadence, speed, spread
-    fn oids(&self) -> &'static [f64];         // the flat ids it paints its limbs with
+    fn role_count(&self) -> u8;               // how many semantic limb roles it paints
+    fn set_role_labels(&mut self, labels: &[f64]);   // bake the level's choices
+    fn role_label(&self, role: usize) -> Option<f64>; // read back from a built limb
     fn inject(&mut self, pulses: Gd<RefCounted>, skin: Gd<Material>);
     fn advance(&mut self, t: f64);            // clockwork + emit whatever falls due
-    fn set_image(&mut self, image: SourceImage);  // volume AND wall muffle, apart
+    fn set_image(&mut self, image: SourceImage);  // volume AND muffle, apart
     fn sweep_margin(&self) -> f64 { 0.0 }     // how far moving parts swing
                                               // past the sampled pose
+    fn next_emit(&self) -> Option<f64> { None }   // the appointment, readable
+    fn restore_appointment(&mut self, next: f64); // the restore door
 }
 ```
 
+The role methods replaced the old flat `oids()` list. A source declares how
+many semantic limb roles it paints; those roles enter the level's separation
+graph as distinct classes **per placed instance**, the level graph-colours a
+numeric label for each and bakes it back through `set_role_labels`, and
+`role_label` answers from an actual built limb's `CUSTOM0` — never a
+mirrored copy of what the allocator intended to write. `next_emit` exists
+for the debug observer ("has the fan gone quiet?" without waiting to see);
+`restore_appointment` is capture/restore's door, called *after* the clock
+lands so the jumped-clock law (§5) never buys a spurious beat on a restore.
+
 `SourceRig` (same file) holds the two organs every source has: the cadence
-gate and the list of mesh limbs (so the standing image can reach all of
-them). It deliberately does **not** own `pulses`/`data_mat` — those stay
-visible in each node's own `#[var]` fields where a designer and a test can
-see them.
+gate and the list of mesh limbs, each remembered with its role index (so the
+standing image and the level's label assignment can reach all of them). It
+deliberately does **not** own `pulses`/`data_mat` — those stay visible in
+each node's own `#[var]` fields where a designer and a test can see them.
 
 ## 3. THE VOLUME LAW
 
@@ -141,15 +157,23 @@ radius reaches.
   `Cadence::retune` on every beat, so a cadence knob is as live as volume
   and cone width. The appointment already booked stands and the new interval
   governs every one after it, so a knob moved mid-flight never makes a
-  source jump, double-fire, or fall silent for longer than one old interval.
+  source jump, double-fire, or fall silent for longer than one old interval;
+- the appointment is **readable and restorable**: `Cadence::next_at` answers
+  `None` when no appointment is being kept (a silenced or poisoned gate)
+  rather than a plausible stale date, and `Cadence::restore` rebuilds a gate
+  with the interval AND the captured appointment exactly — an overdue one
+  stays overdue and fires on the very next beat.
 
 ## 6. The standing acoustic image
 
 A source is *always felt*, wave or no wave. It wears
 `data_xray.gdshader`, whose fragments write their depth inside the
-always-on-top BAND (see [Rendering](Mechanics-Rendering)) so the hardware
-depth test can never hide them behind the world — while two sources still
-resolve against each other by true distance — and whose reveal is
+always-on-top BAND — `ALWAYS_ON_TOP - SOURCE_BAND * (dist /
+DIST_PACK_RANGE)`, with `SOURCE_BAND = 1.0e-3` and its inverse witness
+`depth_is_acoustic_image` owned by `rust/src/render/depth.rs` (see
+[Rendering](Mechanics-Rendering)) — so the hardware depth test can never
+hide them behind the world, while two sources still resolve against each
+other by true distance. Its reveal is
 
 ```glsl
 float reveal = source_image(reveal_at(v_world), u_source_volume, u_source_muffle);
@@ -180,6 +204,18 @@ both sides answer to. With no wall between, `muffle` is 1.0 and the result
 is exactly the old `max`, so a source in the room you are standing in reads
 bit-for-bit as it always did.
 
+The muffle itself is `level_plan::source_muffle(walls, props)` =
+`SOURCE_THROUGH^walls × prop_through()^props`, where `prop_through()` is
+`√SOURCE_THROUGH` ≈ 0.548 (`rust/src/level_plan.rs`) — **two props cost
+exactly one wall**, derived rather than chosen beside it, and a stated
+stylisation, not a diffraction coefficient: this engine has no frequency
+axis to compute one from. Props do not stop waves; they only take from a
+silhouette's clarity. So `WaveLevel::source_muffle` walks two tables on
+purpose — the wall table the shaders also read, and a prop-only table that
+never enters a uniform. This occluder also counts **every** wall on the
+eye–hub line, including the one the source stands inside — the opposite
+choice from the wave law, which skips the birth wall (§10).
+
 Both halves of "per instance" are load-bearing:
 
 - **per object, not per fragment** — a per-fragment sight test would tear a
@@ -192,7 +228,78 @@ Both halves of "per instance" are load-bearing:
 (The reveal from waves actually in flight is still per-fragment
 wall-occluded in `reveal_at`, shared through the data core.)
 
-## 7. The two shipped sources
+**The PRESENCE floor.** "A source is always visible" was not arithmetically
+true until it was made so: the muffle ladder puts a three-wall source at
+0.027, the breathing vignette keeps 0.45 of a pixel at the screen edge, and
+the film grain swings 0.017 either way — so the third rung sat *below the
+noise it was drawn in*, in every shipped frame. The skin now ends with
+`ALBEDO.r = max(ALBEDO.r, u_presence)`, where the floor is
+`PRESENCE = 2 × GRAIN_AMP` = 0.068 (`rust/src/render/reveal.rs::PRESENCE`;
+`GRAIN_AMP = 0.034` lives in `rust/src/render/grain.rs`) — chosen against
+the noise it has to clear, a factor of 1.8 over the grain at the vignette's
+floor, far below anything that would light a room. It is applied **after**
+`pack_data`, never inside it: `pack_data` multiplies by a camera-distance
+haze (`exp(-0.05 * vd)`) that has nothing to do with hearing and would eat
+the floor at exactly the ranges where the law was already failing.
+`u_presence` is a *material* uniform — a property of the mood layer every
+source is drawn through, not of any one source — and, like both instance
+uniforms, defaults to 0.0 so an unpushed skin fails visibly dim. The
+muffle's failing direction is load-bearing: defaulted to 1.0 it would
+render a three-wall source as bright as one in the room and silently void
+the detail theorem (§7), whose whole precondition is
+`muffle <= SOURCE_THROUGH`.
+
+## 7. The first wall takes a source's identity
+
+The hearing pass draws with two independent mechanisms: silhouettes from a
+Laplacian of packed camera distance (**SHAPE** — that something is there)
+and creases from per-vertex label differences (**DETAIL** — what it is: the
+fan's blades against its guard, the radio's dial against its case). They
+used to fuse into `max(sil, crease)` under one shared reveal, and the
+distinction was gone. `rust/src/render/detail.rs` separates the laws:
+shape carries to a wave's full reach; a walled source's detail does not.
+
+`DetailKnee` is a knee in units of REVEAL, and it is **derived, not
+chosen**: `(SOURCE_THROUGH, SOURCE_THROUGH / LOW_KNEE_RATIO)` =
+`(0.30, 0.60)`, reusing the crease knee's own ratio rather than declaring a
+second one nobody would keep in step. Because `source_image` is
+`muffle · max(wave, volume)` with both factors at most 1, a source seen
+through one wall can never exceed `SOURCE_THROUGH` of reveal — which is
+exactly where this knee's fade *begins*. The derivation buys a theorem:
+
+> A source behind a wall can never draw a crease. For any wave, for any
+> volume, by construction rather than by tuning.
+
+You always know a source is sounding in there; past the first wall you stop
+knowing it is a radio. `the_first_wall_takes_a_sources_identity`
+(`detail.rs`) sweeps the whole input domain of `source_image` and breaks
+the moment someone raises `SOURCE_THROUGH` or lowers the knee without
+moving the other.
+
+The knee's **scope** is the theorem's own precondition, and two playtests
+narrowed it to exactly there. The first shipped composition gated *every*
+crease in the game on this knee: a footstep's reveal peaks at 0.330 one
+metre out — under the knee's own 0.30 floor — so a walking hero swept a
+room whose corners, floor seams and face edges never drew. The second cut
+gated everything the depth buffer calls an acoustic image, and a screenshot
+rejected that too: an UNWALLED source is an image, so a quiet radio in the
+open drew its chassis and antenna only inside a passing wave's wash, the
+tear tracking the wave's own rim. The shipped gate is `seen_walled` — the
+wall-table verdict on the *eye's* sight line, not "is an image" — and
+everything else passes untouched (`hearing_post.gdshader`):
+
+```glsl
+float detail = seen_walled ? smoothstep(u_detail_knee.x, u_detail_knee.y, reveal) : 1.0;
+```
+
+`DetailKnee::gate` is the cargo twin of that branch. And the gate is
+deliberately **not** folded into the crease knee: that knee responds to a
+label *difference*, so making occlusion a function of it would make which
+creases die depend on the graph colouring's incidental rung assignment —
+the sideways coupling AGENTS.md forbids. Two knees, two inputs, one
+composition in the shader.
+
+## 8. The two shipped sources
 
 | | **SoundFan** | **SoundRadio** |
 |---|---|---|
@@ -203,13 +310,33 @@ wall-occluded in `reveal_at`, shared through the data core.)
 | cadence | 0.4 s | 0.7 s |
 | wave speed | 4.5 m/s | 5.0 m/s |
 | slot pressure | 10.0 | ≈ 6.3 |
-| labels (`render::labels::Role`) | Shell 0.33 housing, Moving 0.63 blades | Case 0.05 case, Shell 0.33 fascia |
+| semantic roles (`role_count` = 2) | shell (housing, guard), moving (blades) | case, fascia (dial, grille, antenna) |
+| preview labels (`render::labels::Role`) | Shell 0.33, Moving 0.60 | Case 0.05, Shell 0.33 |
 | moving parts | pivoting head (with a collider that swings), spinning blades | none |
+
+The preview labels are what a source wears **standing alone** — dragged
+into an empty editor scene. Inside a level, each placed instance's roles
+join the separation graph as distinct classes and render with the
+graph-coloured labels the level bakes back through `set_role_labels`, so
+two touching copies of one source cannot melt merely because their role
+names match. The `Role` table lives in `rust/src/render/labels.rs`;
+`Case` 0.05 is the one grandfathered label below the sRGB-safe band
+`[0.15, 0.96]`, and it is only ever a standalone preview.
 
 The fan's head carries a **real collider that pivots with it**, so the cane
 and echo rays strike the fan where it actually points.
 
-## 8. Adding a third source
+Slot pressure is the budget every voice is held to:
+`(reach / speed + fade_tail(SOURCE_KIND)) / cadence` — a wave occupies its
+pool slot for its ring time plus its kind's tail (2.0 s for kind 3,
+`rust/src/pulse_pool.rs::fade_tail`), and a new one is born every cadence
+(`Voice::slot_pressure`, `rust/src/sound_source.rs`). A voice that can
+never sound costs zero. Each shipped source is pinned at or under 12
+concurrent slots, and the two together must leave the 64-slot pool at
+least half of itself
+(`radio_wave.rs::both_sources_together_leave_the_pool_room_to_breathe`).
+
+## 9. Adding a third source
 
 1. Write a pure module beside `fan_wave.rs` / `radio_wave.rs` holding its
    shipped `Voice` (and any clockwork), with cargo tests for the laws that
@@ -218,21 +345,25 @@ and echo rays strike the fan where it actually points.
    `#[var] pulses`, `#[var] data_mat`, `#[export]` knobs defaulting to the
    shipped constants, a `SourceRig`, and a `_ready` that **refuses to build
    uninjected** (loudly — no silent nulls).
-3. `#[godot_dyn] impl SoundSource for …`. Build limbs with `rig.limb(...)`
-   so the standing image reaches them; emit with `source::sound(...)`.
-4. Declare which `render::labels::Role` each limb wears — `Case`/`Shell`/
-   `Moving` are already shared across every source (the fan's housing and
-   the radio's fascia both wear `Shell`, since the two stand rooms apart
-   and can never touch), so a new source usually needs NO new budget
-   entry. A genuinely new part category adds one `Role` variant and one
-   line in `role_label` (`rust/src/render/labels.rs`; see
+3. `#[godot_dyn] impl SoundSource for …`. Build limbs with
+   `rig.limb(parent, mesh, role, ...)` — each limb names its semantic role
+   index — so the standing image and the level's label assignment reach
+   them; emit with `source::sound(...)`; forward `role_count`,
+   `set_role_labels`, `role_label`, `next_emit` and `restore_appointment`
+   to the rig.
+4. Give each role a standalone-preview label from `render::labels::Role` —
+   `Case`/`Shell`/`Moving` are shared across every source, because inside a
+   level the placed instance renders with graph-coloured per-instance
+   labels anyway, so a new source usually needs NO new label entry. A
+   genuinely new part category adds one `Role` variant and one line in
+   `role_label` (`rust/src/render/labels.rs`; see
    [Level and Objects](Mechanics-Level-and-Objects)).
 5. Add `mod <thing>;` to `nodes/mod.rs`. **That is the only shared file you
    touch** — the level, the shaders and the composition root need nothing.
 6. Test the two things that make it different from the others, in the waves
    it emits — not in its knobs. `game/tests/radio_test.gd` is the model.
 
-## 9. Traps
+## 10. Traps
 
 - **A silent source must not ask the pool for a wave.** The pool refuses a
   zero-radius wave, and asking every cadence would be a steady drip of
@@ -263,5 +394,12 @@ and echo rays strike the fan where it actually points.
   entirely, so a source's wave stops at a wall exactly like the hero's own
   sounds. A per-kind escape hatch (`HUM_THROUGH = 0.55`) existed until then
   and was deleted outright from every Rust module and shader — see
-  [Waves §4](Mechanics-Waves). A source's standing silhouette is unaffected;
-  that is a different law (§6) and stays as it shipped.
+  [Waves §4](Mechanics-Waves). Today `source_reveal_vis` is a 0/1 gate over
+  `wall_blocked_from(src, world)`, which skips the one wall the wave is
+  born inside — so a tap or an echo struck ON a wall still lights that
+  wall's own near face — with `rust/src/sight.rs::reveal_visibility` as the
+  cargo-pinned reference. `hearing_post.gdshader`'s shell loop asks the
+  same predicate of the same origin, so the ring in the air and the
+  surfaces it lights stop at one wall together. A source's standing
+  silhouette is unaffected; that is a different law (§6) — its muffle even
+  *counts* the birth wall — and it dims, never vanishes.
