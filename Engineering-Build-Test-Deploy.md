@@ -593,3 +593,98 @@ as the `.gdextension` needs them, so this is the entire workflow.
 `tools/bootstrap.sh` / `.cmd` are unchanged and remain the separate path for
 a contributor who already has a working terminal and wants to build from
 source.
+
+## 10. The player release
+
+`.github/workflows/release-game.yml` is the designer bundle's sibling for
+the audience on the other side of the screen: on every push to `main` (also
+runnable by hand via `workflow_dispatch`), it builds, verifies, and publishes
+a **playable, compiled** export for every supported desktop platform — no
+`game/` source, no editor, nothing to open in Godot. Same five-platform
+matrix and runner table as §9, plus its own `publish` job; the two workflows
+share no code, only the pattern.
+
+### Export scripts, one per desktop platform
+
+Each build job calls a small platform script — `tools/export_linux.sh
+<preset-name> <export-relative-path>`, `tools/export_windows.sh
+<preset-name> <cargo-target-triple> <export-relative-path>`, or the
+pre-existing `tools/export_macos.sh` (unchanged, no arguments) — which
+builds the release core, exports the named preset from
+`game/export_presets.cfg` through Godot's own `--export-release`, then
+verifies the artifact that came out rather than trusting the exporter's own
+exit code (the same "judged by the artifact, never the log" discipline
+`export_macos.sh` already established, because Godot prints the word
+"error" in contexts that are not errors). Windows and Linux are genuinely
+separate builds with no universal-binary concept; macOS alone produces one
+universal binary via the pre-existing `tools/build_macos_core.sh`.
+
+### The zip a player actually gets, and why it's small
+
+Every export.log the scripts write lands as `<OUT_DIR>.log` — a **sibling**
+of the directory a build job zips, not inside it — specifically so a
+player's download never carries the export script's own diagnostic capture
+alongside the game. Linux and Windows presets (`game/export_presets.cfg`,
+presets 2–5) also set `binary_format/embed_pck=true`, folding the `.pck`
+resource archive into the executable, so a player's zip is exactly two
+files: the binary and its native GDExtension library
+(`libunseeing_core.so` / `unseeing_core.dll`). Linux binaries additionally
+drop the architecture suffix Godot defaults to (`unseeing`, not
+`unseeing.x86_64` / `unseeing.arm64`) since each architecture already ships
+in its own separately-named zip; Windows and macOS never had that suffix to
+begin with. Both `export_linux.sh` and `export_windows.sh` verify no stray
+`.pck` survived the embed — a real regression the guard has already caught
+once in this project's own CI (see below).
+
+**macOS is the one exception, deliberately**: `embed_pck` does not fold
+the `.pck` into a macOS `.app` bundle on this Godot version — proven by a
+real CI run, not assumed — and the whole problem the option solves doesn't
+exist there anyway, since a macOS export already ships as one
+double-clickable `.app` regardless of what sits inside its `Contents/`
+folder. `game/export_presets.cfg`'s macOS preset does not set
+`binary_format/embed_pck`; `tools/check_export_universal.sh` (the same
+per-file Mach-O sweep §9 doesn't need on other platforms) verifies the
+bundle carries `libunseeing_core.dylib` and that every Mach-O in it is
+universal, nothing more.
+
+Code signing is out of scope on every platform for v1; the published
+release's own notes warn that macOS Gatekeeper and Windows SmartScreen will
+show a first-launch warning.
+
+### A cache bug worth naming: Windows templates on the wrong drive
+
+`windows-x86_64` once failed a real run with "No export template found",
+despite its cache-restore step logging "Cache restored successfully"
+against the exact same archive `windows-arm64` had just restored
+successfully. Root cause: the templates cache lived under
+`~/AppData/Roaming/Godot`, and `actions/cache` bakes **absolute** paths into
+its tarball at save time. GitHub's Windows runner fleet doesn't put `$HOME`
+on the same drive on every runner instance — a cache saved by a C:-homed
+runner silently restores its files onto C: even when the job doing the
+restoring actually has `$HOME` on D:, landing the templates nowhere Godot
+looks, with no error from `actions/cache` itself. Both Windows jobs now
+cache export templates workspace-relative (`godot-templates/`, the same
+pattern the Godot binary's own cache already used without issue) and add an
+unconditional step, every run, that copies from there into Godot's real
+user-data path using that job's own `$APPDATA`. A workspace-relative path
+is never ambiguous about which drive it means; a path under `~` on Windows
+can be.
+
+### Publish: the same rolling-release shape as the designer bundle
+
+A `publish` job runs only after all five build jobs succeed, so publishing
+is atomic across the whole matrix. Assets upload with `gh release upload
+--clobber` to a single prerelease tag, `game-latest` — deliberately a
+prerelease, for the same reason `engine-latest` is: GitHub reserves the
+"Latest release" badge for the newest non-prerelease tag, and this rolling,
+always-replaced release must never claim it. There is no history of past
+builds by design: `--clobber` replaces each platform's asset in place, so
+`https://github.com/cleveralbatraoz/unseeing/releases/tag/game-latest`
+always matches whatever is currently on `main`.
+
+### What a player actually does
+
+Download the zip for their platform from the `game-latest` release page,
+extract it, run the executable — no Godot, no git, no build step. This is
+the workflow issue #38 solved for designers, extended to the audience the
+game actually ships to.
