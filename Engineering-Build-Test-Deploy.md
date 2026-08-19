@@ -474,3 +474,123 @@ Frame-by-frame comparison runs are only meaningful as **warm-boot pairs**
 movement can contaminate a run. And the always-on-top trick must stay a
 fragment `DEPTH` write — a vertex `POSITION` override produces full-screen
 projective sheets the moment geometry crosses the camera plane.
+
+## 9. The designer engine bundle
+
+Issue #38 asked for a collaborator with no Rust toolchain, no terminal, and
+no git to be able to open this project's editor at all. `tools/bootstrap.sh`
+/ `.cmd` ([Engineering — Setup §3](Engineering-Setup)) closes that for a
+contributor who already has a working shell; it was never meant to, and does
+not, serve someone with none of the above.
+`.github/workflows/release-engine.yml` closes the remainder: on every push to
+`main` (also runnable by hand via `workflow_dispatch`), it builds, verifies,
+and publishes a ready-to-open editor bundle for every supported desktop
+platform, entirely on GitHub-hosted runners, so the download is always
+current with `main`'s HEAD. Full rationale:
+`docs/superpowers/specs/2026-08-19-designer-engine-bundle-design.md`.
+
+### Five build jobs, one publish job
+
+| platform | runner | note |
+|---|---|---|
+| `linux-x86_64` | `ubuntu-24.04` | |
+| `linux-arm64` | `ubuntu-24.04-arm` | real ARM64 hardware, not emulation — GitHub's arm64 runner label has already moved once, confirm the current one before trusting this table |
+| `windows-x86_64` | `windows-latest` | |
+| `windows-arm64` | `windows-11-arm` | real ARM64 hardware |
+| `macos-universal` | `macos-latest` | builds the universal binary via the existing `tools/build_macos_core.sh`, unmodified |
+
+All five are confirmed working from real runs, not just written and hoped
+to work. Each job's core build step is a plain `cargo build --release` (or,
+on Windows, `--release --target <triple>`) except `macos-universal`, which
+calls `tools/build_macos_core.sh` as-is — but that script needed one real
+addition during verification: a `rustup show` step, run from inside `rust/`,
+immediately before invoking it. `build_macos_core.sh` has its own explicit
+toolchain pre-check and does not trigger cargo's usual auto-provisioning
+from `rust-toolchain.toml` the way the other four jobs' direct `cargo build`
+calls do — so on a bare runner it would fail that check before cargo ever
+got a chance to install the pinned toolchain itself. `rustup show` forces
+the provisioning first. This is the one place the shipped workflow diverges
+from the original design.
+
+### The bundle layout, and why it is exactly this
+
+Each build job packages its own already-built library through
+`tools/package_engine_bundle.sh <platform-label> <source-library>
+<dest-relative-path> <output-zip>` (never building anything itself). The
+script does three things:
+
+1. `git archive HEAD -- game | tar -x` — the tracked `game/` tree only, the
+   same archive boundary `deploy.sh` and the post-receive hook use, so no
+   build output, `.import` cache, or stray local file can leak into a
+   designer's bundle.
+2. Copies the platform's engine library to `rust/target/<dest-relative-path>`
+   — a **sibling** of `game/`, not inside it. This is the fact that makes
+   the whole bundle work: `game/unseeing.gdextension` resolves every library
+   path as `res://../rust/target/...`, one directory above the Godot project
+   root. Ship the library anywhere else and the extracted project opens with
+   every native class silently missing. `dest-relative-path` is exactly the
+   suffix of that `.gdextension` path for the platform being built — e.g.
+   `release/libunseeing_core.so` for Linux, or
+   `aarch64-pc-windows-msvc/release/unseeing_core.dll` for Windows arm64.
+3. Wraps both under one top-level folder, `unseeing-editor-<platform-label>/`,
+   so unzipping never splatters `game/` and `rust/` into whatever directory
+   the designer unzipped into — extracting keeps them together as siblings
+   inside that one folder, preserving the same relative layout the
+   `.gdextension` path depends on.
+
+It also stamps a plain-text `ENGINE_COMMIT` file at the bundle root with
+`git rev-parse HEAD` of the checkout that built it — the same pattern
+`deploy.sh` already uses for its own `core.commit` stamp, so a bundle's
+provenance is always answerable from the extracted files alone.
+
+### Verified before it ships, not after
+
+Before a build job's zip is uploaded as an artifact, it is extracted for
+real and driven through the exact two-step headless check
+`tools/bootstrap.sh` already runs as its final step: a `--import` pass, then
+`-s res://tests/probe/engine_census_probe.gd` — the same census probe, same
+hand-written class list, same pass/fail contract, run against the freshly
+unzipped bundle rather than a freshly built local tree. A platform whose
+census fails never gets uploaded, so a bundle a designer downloads has
+already proven its native classes register in a clean unzip, not merely
+that the compiler was happy.
+
+### Publish: one rolling prerelease, atomically
+
+A final `publish` job runs only after `needs: [linux-x86_64, linux-arm64,
+windows-x86_64, windows-arm64, macos-universal]` all succeed — so publishing
+is atomic across all five platforms. This was not just designed that way;
+it was confirmed by the first real run, where `macos-universal` failed and
+`publish` correctly never ran, leaving no partial or mismatched release
+behind. All five bundles are uploaded with `gh release upload --clobber` to
+a single tag, `engine-latest`, created once as a **prerelease** — deliberately
+so it never becomes the repository's "Latest release" badge, which stays on
+the real `vX.Y.Z` tags. There is no history of past bundles by design:
+`--clobber` replaces each platform's asset in place, so the download link at
+`https://github.com/cleveralbatraoz/unseeing/releases/tag/engine-latest`
+always matches whatever is currently on `main`. Real bundle sizes on the
+published release run roughly 2.0–3.5 MB per platform.
+
+### What a designer actually does
+
+Download the zip for their platform from that `engine-latest` release page,
+extract it, open `<extracted>/game/project.godot` in Godot. No git, no
+terminal, no script of any kind — the wrapping folder from
+`package_engine_bundle.sh` keeps `game/` and `rust/target/` together exactly
+as the `.gdextension` needs them, so this is the entire workflow.
+
+`tools/bootstrap.sh` / `.cmd` are unchanged and remain the separate path for
+a contributor who already has a working terminal and wants to build from
+source.
+
+### Also fixed here: the Node-20 deprecation warning
+
+Unrelated to the bundle mechanism but landed alongside it: both
+`.github/workflows/test.yml` and `release-engine.yml` had pinned
+`actions/checkout`, `actions/cache`, `actions/upload-artifact`, and
+`actions/download-artifact` at v4-era tags that still declare Node 20 and
+get silently forced onto Node 24 at run time — a deprecation warning on
+every single job, every single run. Repinned to the exact tags each action's
+own `action.yml` confirms as Node-24-native (`checkout@v7.0.1`,
+`cache@v6.1.0`, `upload-artifact@v7.0.1`, `download-artifact@v8.0.1`); none
+of the four changes either workflow's invocation shape.
