@@ -39,8 +39,8 @@ nvm install 20
 nvm use 20
 ```
 
-Node is used by nothing else in this project — not the game, not the tests, not
-`deploy.sh`. It exists solely for this tool.
+Node is used by nothing else in this project — not the game, not the tests.
+It exists solely for this tool.
 
 ## 2. The godot-mcp addon
 
@@ -56,10 +56,11 @@ This writes `game/addons/godot_mcp/`.
 enforces it from both directions — nothing tracked under the path, and the
 ignore rule still present. Two reasons:
 
-1. `deploy.sh` ships the tree by `git archive` into a bare repo whose
-   post-receive hook untars it, so a committed addon would reach the droplet
-   **and** the wasm export — a Node-backed debug tool riding into the shipped
-   game.
+1. `tools/package_engine_bundle.sh` ships the designer editor bundle
+   (`.github/workflows/release-engine.yml`) via a raw `git archive HEAD --
+   game`, unfiltered by `game/export_presets.cfg`'s own `addons/*` exclusion
+   — that filter only applies to a compiled export. A committed addon would
+   ride straight into a designer's live editor project.
 2. `ci/vendor-gdunit4.sh verify` fingerprints `game/addons/` believing gdUnit4
    is its only tenant.
 

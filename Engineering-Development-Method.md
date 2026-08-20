@@ -82,7 +82,7 @@ first pass of this adoption got that wrong once (below).
 
 | conflict | old project rule | resolution |
 |---|---|---|
-| **Autonomy** | research → questions → *full* autonomy through deploy | Bounded at both ends: brainstorming's hard gate (an approved written design before code) at the front, finishing-a-development-branch's menu (merge / PR / keep is the user's call) at the back. Between the gates, unchanged and total — **except deploying**, which sits *after* the menu and always did: `deploy.sh:16-26` ships `git push production main` and refuses any other branch or a dirty tree, so a core built from a feature branch is never what ships. Merge first, then deploy — in the shared checkout, the second sanctioned action there after the merge. |
+| **Autonomy** | research → questions → *full* autonomy through deploy | Bounded at both ends: brainstorming's hard gate (an approved written design before code) at the front, finishing-a-development-branch's menu (merge / PR / keep is the user's call) at the back. Between the gates, unchanged and total. Deploy itself sits *after* the menu, but is no longer a separate sanctioned action there: `.github/workflows/test.yml`'s `deploy` job ships `main`'s HEAD to GitHub Pages automatically on push, so the human gate that used to be "merge, then deploy" collapsed into just "merge" — a core built from a feature branch is never what ships, because nothing but `main` can reach the `github-pages` deploy environment at all. |
 | **Review depth** | "proportional to size" — trivial fixes got a self-review | Mandatory after **every** task and before **every** merge, dispatched to a subagent with the `code-reviewer.md` rubric and a diff *file*. The floor rose; the ceiling stayed — physics and wave work still gets its full multi-agent design and performance review, with redesign if it fails. (The first pass deleted that and had to restore it: a diff rubric asks whether design decisions were sound, which is not the same instrument.) |
 | **Where specs live** | the wiki is the reference | Specs and plans are committed to the repo at `docs/superpowers/specs/` and `docs/superpowers/plans/`. The wiki is not demoted: a spec is a decision frozen at decision time, a wiki page is how the shipped thing behaves today. A task owes both. |
 | **Subagent dispatch** | opt-in, on request | Method, not escalation. Implementers, reviewers and parallel investigators are dispatched as the skills prescribe. |
@@ -141,9 +141,10 @@ The genuinely new rules, as opposed to restatements of existing ones:
 6. **Arbitrary waits are a defect.** Poll for the condition; never guess the
    duration.
 7. **A subagent's success report is not evidence.** Check the diff. (The
-   project already knew the general form: `git push` reported success while
-   the post-receive hook failed, which is why `deploy.sh` reads
-   `UNSEEING_BUILD` back off the live page.)
+   project already knew the general form: `git push` once reported success
+   while the droplet-era post-receive hook silently failed, which is why the
+   current `deploy` job still reads `UNSEEING_BUILD` back off the live page
+   rather than trusting `actions/deploy-pages`'s own green.)
 
 ## 5. The audit — per-skill verdict
 

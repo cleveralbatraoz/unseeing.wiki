@@ -127,7 +127,7 @@ ci/pipeline.sh              # everything
 SKIP_EXPORT=1 ci/pipeline.sh   # checks only, no export templates needed
 ```
 
-The same script CI and the droplet run. See
+The same script runs locally and in CI. See
 [Engineering — Build, Test, Deploy](Engineering-Build-Test-Deploy).
 
 ## 6. Optional, for particular jobs only
@@ -136,7 +136,7 @@ The same script CI and the droplet run. See
 |---|---|
 | the Godot editor bridge (`tools/setup-mcp.sh`) | Node 20+ |
 | the web smoke test | Chrome or Chromium, and Python 3 |
-| `deploy.sh` | `cargo-zigbuild`, emsdk, an `ssh` alias `vpn`, a `production` git remote |
+| the wasm build (`rust/build-wasm.sh`) | emsdk |
 | agent plugins (`tools/setup-agents.sh`) | Python 3, and Claude Code or Codex |
 
 `setup-agents.sh` refuses to run beside a competing Superpowers installation,

@@ -842,9 +842,11 @@ move, which is exactly the condition a restore needs.
 
 **The godot-mcp addon itself is untracked by design, and the guards that
 keep it out of a shipped artifact are in place** (commit `750d161`):
-`.gitignore` carries the `game/addons/godot_mcp/` rule (`deploy.sh` ships
-the tree by `git archive`, so a committed dev addon would ride to the
-droplet and into the wasm export, and `ci/vendor-gdunit4.sh` governs
+`.gitignore` carries the `game/addons/godot_mcp/` rule
+(`tools/package_engine_bundle.sh` ships the designer editor bundle by a raw
+`git archive`, unfiltered by `export_presets.cfg`'s own `addons/*`
+exclusion, so a committed dev addon would ride straight into a designer's
+live editor project; `ci/vendor-gdunit4.sh` separately governs
 `game/addons/` on the assumption that gdUnit4 is its only tenant),
 `test/repo_hygiene.sh` enforces it from both directions — nothing tracked
 under the path, and the ignore rule itself still present — and the live

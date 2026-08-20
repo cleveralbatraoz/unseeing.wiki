@@ -3,9 +3,8 @@
 The parts that are not the game but will cost you a day if you learn them by
 running into them.
 
-Sources of truth: `ci/pipeline.sh` (the single gate), `deploy.sh`,
-`ci/deploy_host_preflight.sh`, `ci/push_production.sh`,
-`ci/run_agent_tooling_self_test.sh`, `infra/post-receive`,
+Sources of truth: `ci/pipeline.sh` (the single gate),
+`.github/workflows/test.yml` (deploy), `ci/run_agent_tooling_self_test.sh`,
 `rust/rust-toolchain.toml`, `rust/build-wasm.sh`, `.godot-version`,
 `tools/lib/engine.sh`, `ci/gdunit4.lock`, `ci/superpowers.lock`,
 `ci/engine_class_count`, `test/`.
@@ -66,8 +65,6 @@ Stages in order:
    between their `# canonicalize-mirror: BEGIN/END` markers are diffed and
    any drift fails here, on every invocation, without a Godot runtime.
 2. **self-tests for the gates further down** —
-   `test/deploy_host_preflight_test.sh`, `test/deployment_archive_test.sh`,
-   `test/push_production_test.sh`, `test/post_receive_test.sh`,
    `test/ci_agent_tooling_gate_test.sh`, `test/ci_boot_error_gate.sh`,
    `test/ci_gdscript_lint_scope.sh`, `test/ci_gdunit_gate.sh`,
    `test/engine_select_test.sh`, `test/engine_callers_test.sh`,
@@ -411,50 +408,53 @@ archive rather than testing the patterns in isolation.
 
 ## 6. Deploy
 
-`deploy.sh` is the only deployment entry point. It accepts only a clean
-`main`, records the exact commit, and runs `ci/deploy_host_preflight.sh`
-before any build or upload. That preflight executes `cargo --version`, the
-top-level `cargo-zigbuild --version`, and `zig version` separately; verifies
-the pinned wasm recipe and required transfer/HTTP tools; checks the
-`production` remote; and makes a bounded non-interactive SSH probe to `vpn`.
-The distinction matters: `cargo zigbuild --version` hands the flag to the
-build subcommand and is not a valid capability check.
+Deploy is automatic: `.github/workflows/test.yml`'s `deploy` job ships the
+web build to GitHub Pages on every push to `main`, live at
+`https://cleveralbatraoz.github.io/unseeing/`. There is no separate manual
+deploy step, no droplet, and no `deploy.sh` — the deliberate, human-triggered
+gate this project still requires is the decision to merge into `main`, not a
+distinct action after it.
 
-After the checks-only local pipeline, `deploy.sh` cross-builds the Linux and
-wasm cores, uploads them with their full commit stamp, and delegates the push
-choice to `ci/push_production.sh`:
+The `checks` job (§2) already builds and verifies `game/build/web/` as part
+of its normal run; `deploy` consumes that same output via
+`actions/upload-pages-artifact` → `actions/deploy-pages`, so nothing is
+built twice. Both jobs are gated to `main`+`push` — not because the workflow
+says so alone, but because GitHub's own environment protection rules
+restrict the `github-pages` environment to the repository's default branch,
+full stop, independent of anything this workflow's `if:` conditions say. A
+feature branch's push can never reach a real `deploy-pages` call, whatever
+the trigger is widened to; the mechanism is provable in CI on any branch
+almost to the end, but the live deploy itself only proves out on `main`.
 
-- when `production/main` differs, it pushes `main` normally;
-- when `production/main` already names the commit, it pushes a unique
-  `refs/heads/deploy-retry/*` ref instead.
+After `deploy-pages` returns, a verify step polls the live page for up to 90
+seconds — not a single race-prone `curl`, since GitHub's CDN can lag the
+action's own success signal by tens of seconds — comparing what
+`https://cleveralbatraoz.github.io/unseeing/` actually serves against
+`printf %.9s` of the pushed commit's SHA. The build stamp itself
+(`UNSEEING_BUILD='<9-char-sha>'`, baked into `index.html`'s `head_include`
+by `ci/pipeline.sh`'s `sed s/__BUILD__/$SHA/g` step) is not new — this is
+the same mechanism the droplet-era `deploy.sh` used — but the two sides of
+the comparison have to agree on **exactly** 9 characters or the verify can
+never pass no matter how correct the actual deploy is: `test.yml`'s
+`checks` job passes `BUILD_SHA` explicitly as
+`printf %.9s "${{ github.sha }}"`, matching the `deploy` job's own
+comparison, because `ci/pipeline.sh`'s fallback (`git rev-parse --short
+HEAD`, used only for a hand-run local build with no `BUILD_SHA` set)
+produces git's default 7-character abbreviation — a 7-character stamp can
+never equal a 9-character comparison string, so this exact mismatch would
+have failed every single successful deploy, forever, the first time the
+`deploy` job ever got the chance to run for real. It never got that
+chance while it was broken: every attempt to prove `deploy` on a feature
+branch was rejected earlier, by the environment-protection rule above,
+so the bug was caught by review and fixed before the first real
+merge-triggered run — not discovered by watching one fail.
 
-The latter is the recovery path for Git's receive semantics: a failed
-post-receive hook can leave `production/main` advanced, and pushing the same
-commit again would otherwise send no event. `infra/post-receive` accepts only
-`main` and retry refs, builds the exact received commit through the same
-archive and `ci/pipeline.sh` path, and deletes every retry ref after success or
-failure. Other refs do not deploy.
-
-Only after the hook returns does `deploy.sh` read `UNSEEING_BUILD` from the
-live page and compare it with the commit it built. A mismatch is a failed
-deploy and can be retried unchanged. A match permits the final `origin/main`
-and tag push, so the public repository never claims a commit is live before
-the served bytes prove it.
-
-Traps that have each cost a real deploy:
-
-- **`git push` succeeds even when the post-receive hook FAILS.** Never
-  believe a green push. Trust the live build-stamp and HTTPS byte gates in
-  `deploy.sh` and `ci/pipeline.sh`; rerunning the same commit deliberately
-  takes the retry-ref path above.
-- **git exports a RELATIVE `GIT_DIR=.` to hook children**, which poisons
-  every `git` call inside the pipeline. The hook must scrub its environment.
-- **`infra/` is only a versioned copy of the hook.** The live hook is the
-  executable file on the droplet. Install `infra/post-receive` there whenever
-  its accepted refs or bootstrap contract changes, and verify its bytes.
-- The pipeline's HTTPS verify curls the server's own **IP** with `-k`,
-  because the certificate is issued for a hostname a bare-IP request does
-  not present.
+The droplet, nginx, and the whole `infra/post-receive` bare-repo hook
+mechanism this section used to describe are retired — decommissioned on the
+host itself (nginx purged, HTTP/HTTPS ports closed, only SSH and AmneziaVPN
+left open) and removed from the repo (`deploy.sh`,
+`ci/push_production.sh`, `ci/deploy_host_preflight.sh`, `infra/`, and their
+test coverage all deleted) once this mechanism was confirmed live.
 
 ## 7. Parallel sessions: one worktree each
 
@@ -527,10 +527,13 @@ Each build job packages its own already-built library through
 <dest-relative-path> <output-zip>` (never building anything itself). The
 script does three things:
 
-1. `git archive HEAD -- game | tar -x` — the tracked `game/` tree only, the
-   same archive boundary `deploy.sh` and the post-receive hook use, so no
-   build output, `.import` cache, or stray local file can leak into a
-   designer's bundle.
+1. `git archive HEAD -- game | tar -x` — the tracked `game/` tree only, so
+   no build output, `.import` cache, or stray local file can leak into a
+   designer's bundle. This is also exactly why `game/addons/godot_mcp/`
+   must stay untracked ([Engineering — Debug Tooling
+   Install](Engineering-Debug-Tooling-Install) §2): this archive boundary
+   is unfiltered by `export_presets.cfg`'s own `addons/*` exclusion, which
+   only applies to a compiled export.
 2. Copies the platform's engine library to `rust/target/<dest-relative-path>`
    — a **sibling** of `game/`, not inside it. This is the fact that makes
    the whole bundle work: `game/unseeing.gdextension` resolves every library
@@ -547,8 +550,7 @@ script does three things:
    `.gdextension` path depends on.
 
 It also stamps a plain-text `ENGINE_COMMIT` file at the bundle root with
-`git rev-parse HEAD` of the checkout that built it — the same pattern
-`deploy.sh` already uses for its own `core.commit` stamp, so a bundle's
+`git rev-parse HEAD` of the checkout that built it, so a bundle's
 provenance is always answerable from the extracted files alone.
 
 ### Verified before it ships, not after
