@@ -53,6 +53,31 @@ landed. Measured in a live headless editor, not inferred:
 scene). But `level_01.tscn`'s ids are the sequential run `100000001…100000125`
 with no `uid=` header, so that file has still never been through the editor.
 
+#### True inheritance and nested ownership are measured on Godot 4.7.1
+
+The regression fixture now measures ordinary nested scenes and a true Godot
+inherited scene through the official `PackedScene` and `SceneState` APIs. For
+`inherited_room_variant.tscn`, `get_base_scene_state()` is non-null. Its local
+`SceneState` records are exactly `.`, `./Fan`, and `./Radio`; `./Fan` carries
+the authored `volume = 0.6` override and `./Radio` is owned by `.`. The base
+room represents `./NestedProp` as an ordinary owned scene instance of
+`nested_prop.tscn`.
+
+The exact local `SceneState` record counts are 5 for `nested_prop.tscn`, 7 for
+`base_room.tscn`, 3 for `inherited_room_variant.tscn`, 3 for
+`composed_level.tscn`, and 11 for the independently flat `flat_level.tscn`.
+The already inherited variant and composed top-level fixture are opened as
+main edited scenes with `PackedScene.GEN_EDIT_STATE_MAIN` and added to the tree
+before global transforms are read. `GEN_EDIT_STATE_MAIN_INHERITED` is not used:
+that mode is for creating an inherited scene from its base, not for opening an
+already inherited artifact.
+
+The runtime half is held by `game/tests/scene_composition_test.gd`; the editor
+and `SceneState` half is held by
+`game/tests/probe/editor_prefab_probe.gd`. The five fixture files live under
+`game/tests/fixtures/scene_composition/` and are test content, not shipped
+levels.
+
 ## 2. The one thing the editor can never be
 
 Every `MeshInstance3D` in the edited scene reports `material_override = null`,
@@ -289,11 +314,16 @@ the shipped level headlessly, added an owned `WaveWall` through
 **Stage 0 — corrections that cost nothing (½ day).** Delete the false
 `game/README.md:46-48` warning ("never open scenes before this build, or the
 editor will strip the engine node types") — measured false, and it is actively
-keeping a designer out of the editor; rewrite step 3, which recommends Ctrl+D
-(the one gesture that doubles engine-built geometry: `original 2 → after add 4`,
-knob then drives only the newest pair) and describes a law that is invisible all
-session; skip the `lid` slab under
-`is_editor_hint()`; make the tool `ready()`s idempotent.
+keeping a designer out of the editor; replace the old duplication instruction
+with the measured contract: in the tracked composed fixture on Godot 4.7.1,
+`Node.duplicate(Node.DUPLICATE_USE_INSTANTIATION)` settles from 48 ownerless
+generated descendants to 48, with exactly one `WaveFloor`, one `WaveCeiling`,
+and one `RunSeg1`. A doubled set is a regression, not the supported behavior.
+`game/tests/probe/editor_prefab_probe.gd` measures the complete inventory
+after tree entry rather than inferring it from a screenshot or an internal
+walk count. This regression does not exercise GUI Ctrl+D, so no Ctrl+D
+behavior is claimed; skip the `lid` slab under `is_editor_hint()`; make the
+tool `ready()`s idempotent.
 
 **Stage 1 — install it, open it, see it, be told when you break a law (≈1 week).**
 CI-published per-platform engine zip (macOS universal via `lipo`) + a
@@ -357,6 +387,38 @@ plugin + gizmo + inspector; the classes are `InitLevel::Editor` and
 never registered in an export template. Watch `reloadable = true` +
 `EditorPlugin` (gdext #1132) and keep `enter_tree`/`exit_tree` symmetric.
 
+#### Duplication and disk round-trip preserve authored composition
+
+The composed main-edited fixture settles with 48 generated descendants, all
+ownerless. Calling `Node.duplicate(Node.DUPLICATE_USE_INSTANTIATION)`, adding
+the duplicate to the tree, and polling its concrete inventory settles to the
+same 48 ownerless descendants — exactly one `WaveFloor`, one `WaveCeiling`,
+and one `RunSeg1`, with no missing set and no doubled ghost set.
+
+Packing that settled live duplicate, saving it to a unique `user://` `.tscn`,
+and loading it with `ResourceLoader.CACHE_MODE_IGNORE_DEEP` preserves the
+inherited-room base link, the ordinary nested-prop instance link, the
+`Fan.volume = 0.6` override, the added `SoundRadio`, every authored node, and
+the exact authored owner relationships. The recursive saved `SceneState`
+contains no generated `RunSeg*`, slabs, wall bodies, skins, colliders, or
+source/cat blueprint limb names. Entering the reloaded scene rebuilds those
+ownerless nodes. The probe removes its unique temporary file before exit and
+again from its finalizer as a fail-safe.
+
+Editor warning watching also crosses the full composed path. Moving
+`PlainGroup/InheritedRoomVariant/NestedProp/SeamRight` from local `y = 0.5` to
+`y = 0.0` increases `WaveLevel.derive_count` and produces exactly:
+
+```text
+WaveLevel: 'PlainGroup/InheritedRoomVariant/NestedProp/SeamRight' is sunk through the floor — its box spans y -0.50..0.50, and the floor's top is at y 0.00. What is under the slab never draws, never sounds and cannot be walked into. A WaveProp is CENTRED on its node, so dropping one on the floor plane buries exactly half of it, while a wall, a column and a wedge STAND on theirs. Lift the node until the whole shape clears y 0.00.
+```
+
+The invalid state holds one derive count for three observed frames. Restoring
+local `y = 0.5` raises the count again, clears the warning, and then holds the
+repaired derive count for three observed frames. The count is a change-and-
+settle witness only; no absolute number of derivations is part of the contract.
+Both ready and warning polls are bounded and add no arbitrary sleep.
+
 ### Explicitly rejected
 
 | | why |
@@ -388,7 +450,6 @@ never registered in an export template. Watch `reloadable = true` +
   **three of them real design violations** — including
   `test_every_solid_stands_inside_the_room` firing on a crate dropped at y=0,
   the most designer-relevant failure of all.
-- **"Reparenting doubles geometry."** False — the trigger is **Ctrl+D**.
 - **"The `.gdextension` cannot express macOS architecture."** It can; the
   defect is the missing `lipo` step.
 
