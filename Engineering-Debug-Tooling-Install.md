@@ -1,114 +1,193 @@
 # Engineering — Debug Tooling Install
 
-*What to install on a workstation to drive the debug observability layer
-interactively, and how. Nothing here is required to build, test, or ship the
-game — the whole layer also runs headless through gdUnit4 with none of it.*
+What to install on a workstation to drive Godot's editor through MCP. Nothing
+here is required to build, test, run, or ship the game; `WaveObserver` remains
+reachable through the gdUnit4/headless paths described in
+[Debugging and Observability](Engineering-Debugging-and-Observability).
 
-See [Engineering — Debugging and Observability](Engineering-Debugging-and-Observability)
-for what the tooling is *for*.
+Sources of truth: `.mcp.json`, `tools/setup-mcp.sh`, `.gitignore`,
+`test/repo_hygiene.sh`, and
+`docs/superpowers/mcp/godot-mcp-loop.md`. The full Debian and `hp-local`
+onboarding/change ledger is `docs/hp-local-development-setup.md`.
 
 ---
 
-## What you need, and why
+## What you need
 
-| Thing | Version | Why | Required? |
+| Thing | Version | Owner | Required? |
 |---|---|---|---|
-| **Godot** | 4.7.1 (`.godot-version`) | The editor must be open — godot-mcp has no headless mode | already have it |
-| **Node.js** | 20+ | godot-mcp's server is a Node process | **only for the live loop** |
-| **godot-mcp** | latest | Freeze the clock, inject input, step frames, query `WaveObserver` from a session | **only for the live loop** |
+| Godot | `4.7.1.stable.official` | `.godot-version` | graphical editor session only |
+| Node.js | 20+ | checked by `tools/setup-mcp.sh` | live MCP loop only |
+| godot-mcp | exactly `@satelliteoflove/godot-mcp@4.1.0` | `.mcp.json` and `tools/setup-mcp.sh` | live MCP loop only |
 
-If you skip all of this, you lose nothing but convenience: the same observables
-are reachable from `game/tests/` suites in the headless gate.
+The MCP declaration and addon installer carry the same 4.1.0 literal and must
+move together. `GODOT_MCP_VERSION` is not an override: the installer rejects
+it so the two halves cannot silently drift.
 
----
+## Install in an isolated worktree
 
-## 1. Node.js
-
-macOS, either route. Homebrew is simplest:
-
-```sh
-brew install node
-node -v      # must print v20 or higher
-```
-
-Or nvm, if you want per-project versions:
+Never enable the addon in the durable primary checkout. Bootstrap the task
+worktree first, require a clean tracked tree, then run:
 
 ```sh
-curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.1/install.sh | bash
-nvm install 20
-nvm use 20
+set -eu
+repo=$(git rev-parse --show-toplevel)
+cd "$repo"
+. "$HOME/.cargo/env"
+CARGO_BUILD_JOBS=4 CARGO_NET_OFFLINE=true RUSTUP_AUTO_INSTALL=0 \
+  tools/bootstrap.sh
+/usr/bin/env -u GODOT_MCP_VERSION ./tools/setup-mcp.sh
+test "$(sed -n 's/^version="\([^"]*\)"$/\1/p' \
+  game/addons/godot_mcp/plugin.cfg)" = 4.1.0
+git check-ignore -q game/addons/godot_mcp/plugin.cfg
+test -z "$(git status --short)"
 ```
 
-Node is used by nothing else in this project — not the game, not the tests.
-It exists solely for this tool.
+The installer may populate npm's shared cache; inventory that state rather
+than deleting it broadly.
 
-## 2. The godot-mcp addon
+`game/addons/godot_mcp/` is intentionally ignored, untracked, and excluded
+from exports. `test/repo_hygiene.sh` requires both the ignore rule and the
+absence of tracked files there. Each worktree installs its own copy. This
+editor-only bridge must never become a game, build, test, bundle, or deploy
+dependency.
 
-From the repository root:
+## Enable without keeping project mutations
 
-```sh
-npx @satelliteoflove/godot-mcp --install-addon "$(pwd)/game"
+Before enabling, require `game/project.godot` byte-identical to tracked `HEAD`
+and capture its bytes, SHA-256, UID, GID, and mode. Open this worktree's
+`game/project.godot` in the pinned graphical editor, then choose:
+
+**Project → Project Settings → Plugins → Godot MCP → Enable**
+
+Godot MCP 4.1.0 writes more than the enabled-plugin row. It also writes the
+`MCPGameBridge` autoload and exactly four `godot_mcp/*` settings. Disabling the
+plugin does not remove all of that state, so deleting the addon directory is
+not an uninstall.
+
+For a normal local session, use the default loopback endpoint
+`127.0.0.1:6550` and only one client. The checked-in `.mcp.json` starts the
+pinned stdio server.
+
+## Remote `hp-local` editor
+
+The remote proof keeps existing default-port clients untouched and reserves
+loopback port **16550** at both ends. Set the addon's project override to 16550,
+set the owned stdio process to `GODOT_HOST=127.0.0.1` and `GODOT_PORT=16550`,
+and use a PID-owned SSH lease. The reviewed command is:
+
+```text
+ssh -N -T \
+  -o BatchMode=yes \
+  -o ExitOnForwardFailure=yes \
+  -o ForkAfterAuthentication=no \
+  -o ControlMaster=no \
+  -o ControlPath=none \
+  -o ControlPersist=no \
+  -o PermitLocalCommand=no \
+  -o UpdateHostKeys=no \
+  -o StrictHostKeyChecking=yes \
+  -o ServerAliveInterval=15 \
+  -o ServerAliveCountMax=3 \
+  -L 127.0.0.1:16550:127.0.0.1:16550 \
+  hp-local
 ```
 
-This writes `game/addons/godot_mcp/`.
+Inspect both the base and complete `ssh -G` configurations first; refuse
+inherited forwards, proxying, local commands, shared control sockets, or
+fork-after-authentication. Never bind a wildcard address and never kill or
+race an unrelated client on port 6550.
 
-**That directory is gitignored and must stay untracked.** `test/repo_hygiene.sh`
-enforces it from both directions — nothing tracked under the path, and the
-ignore rule still present. Two reasons:
+For a cross-host evidence run whose absolute deadline is signed before work,
+require `systemd-timesyncd.service` active and
+`timedatectl show -p NTPSynchronized --value` to report `yes` on `hp-local`.
+Without synchronized clocks, stop instead of issuing a signed deadline. The
+dated proof used one 1200-second start-through-cleanup deadline, with the final
+30 seconds reserved for cleanup; the detailed ownership and deadline contract
+lives in `docs/superpowers/mcp/godot-mcp-loop.md`.
 
-1. `tools/package_engine_bundle.sh` ships the designer editor bundle
-   (`.github/workflows/release-engine.yml`) via a raw `git archive HEAD --
-   game`, unfiltered by `game/export_presets.cfg`'s own `addons/*` exclusion
-   — that filter only applies to a compiled export. A committed addon would
-   ride straight into a designer's live editor project.
-2. `ci/vendor-gdunit4.sh verify` fingerprints `game/addons/` believing gdUnit4
-   is its only tenant.
+If the normal application-integrated MCP connection cannot provide an isolated
+owned session, use a separately owned direct stdio process for the same pinned
+4.1.0 package. The attempt-7 controller, run on 2026-08-26, used exact Node 22.23.2,
+fixed `GODOT_HOST`/`GODOT_PORT`, disabled its usage log, owned its child PID,
+and left unrelated MCP clients alone. That hardened controller is a dated
+evidence fallback, not an extra game dependency and not the ordinary onboarding
+path.
 
-The trade: the version is not pinned in-tree, so two machines can run different
-godot-mcp versions. Accepted — it is an aid, not a dependency of the build.
+## Verify the editor before the game
 
-## 3. Enable the plugin
+List tools and require the exact server/addon version, project path, Godot
+version, configured main scene, and editor state. An editor-only smoke may then:
 
-In the Godot editor, with the project open:
+1. open a scene;
+2. read its scene tree;
+3. select one returned node and read the selection back;
+4. take one bounded editor-viewport screenshot for transient visual review;
+5. require no new editor errors; and
+6. save no scene, resource, node, setting, or source change.
 
-**Project → Project Settings → Plugins → godot-mcp → Enable**
+This proves the editor bridge, not the runtime game. Starting the game frozen,
+injecting movement, stepping frames, reading `WaveObserver`, validating runtime
+meshes, and checking game-process logs are separate calls with separate
+evidence. Never report an editor-only smoke as that runtime proof.
 
-This is a GUI click. There is no scripted equivalent.
+The successful `hp-local` editor-only check ran on 2026-08-26 as attempt 7.
+Its evidence root retains the earlier dated path
+`/home/galchenko/.local/state/unseeing/mcp-setup/2026-08-25`. It completed the
+4.1.0 handshake, identified Godot UI `4.7.1-stable (official)` (CLI identity
+`4.7.1.stable.official.a13da4feb`), opened
+`res://scenes/level_02.tscn`, selected and confirmed
+`/root/Level02/Room`, and captured a 640×432 editor image for transient visual
+acknowledgement (SHA-256
+`ae6148b621b4a63c4a2d776e0e705b5ee95d45c76917e96700c04318a3ea6a82`).
+The image and acknowledgement were then deleted. The editor error cursor
+stayed 0 → 0. No runtime game, movement, or `WaveObserver` call was attempted
+in that MCP run; the game's native/Web/Linux proof is recorded separately on
+[Build, Test, Deploy](Engineering-Build-Test-Deploy).
 
-## 4. Point your MCP client at it
+## Close and restore
 
-Register the server with whatever client you use. The addon binds to
-`127.0.0.1`; only one client may hold the session at a time — a second queues
-rather than taking over.
+For an ordinary manual session, in order:
 
-## 5. Verify
+1. stop the game, if one was started, and close the owning MCP client;
+2. Disable Godot MCP in the editor, then close the editor;
+3. require the post-disable `project.godot` diff to contain only the surviving
+   `MCPGameBridge` autoload and four `godot_mcp/*` settings;
+4. stop on any unrelated byte and preserve recovery evidence;
+5. remove only an exact session-owned `game/override.cfg`, if created;
+6. restore the captured `project.godot` bytes and verify exact SHA-256, UID,
+   GID, and mode; record old/new inode identity as a fact, but do not require
+   inode equality or timestamp equality; and
+7. require clean tracked status and absence of owned editor/client/listeners.
 
-With the editor open and the game running, ask for one snapshot:
+The dated automated proof stopped its owned editor while the plugin was still
+enabled. Godot had atomically canonicalized and replaced `project.godot`; the
+proof accepted the exact previously observed canonical enabled form under its
+content-and-metadata guard, then restored exact tracked `HEAD`. It finished
+with the editor, controller, SSH tunnel, and both 16550 listeners absent; both
+tracked trees clean; and the pre-existing usage log unchanged.
 
-```gdscript
-JSON.stringify(get_tree().root.get_node("UnseeingMain").observer.snapshot(0.0))
-```
+The ready isolated worktree
+`/home/galchenko/src/unseeing/.worktrees/hp-local-mcp-setup`, branch
+`chore/hp-local-mcp-setup` at `d6285b0`, was deliberately retained after the
+proof. Its tracked tree is clean; its ignored addon, `.godot/`, Rust target,
+and evidence-helper roots are retained for development. No editor, controller,
+tunnel, listener, deadline, or project-remnant state remains live.
 
-A dictionary with `slots`, `sources` and `wall_rects` means the whole chain is
-live. A dictionary carrying only `unavailable` means the observer is there but
-could not see — read the reason; it is never a zero and never an empty array.
-
----
+Keeping the ignored addon for another session in the same worktree is normal.
+Removing it requires a recorded manifest and exact path/type/owner/mode/hash
+checks before deleting only those entries. Worktree disposal is a separate,
+guarded operation. Never use a broad recursive delete as the restoration
+procedure, and never delete shared npm or Godot caches without a complete
+ownership proof.
 
 ## Troubleshooting
 
-| Symptom | Cause |
+| Symptom | Cause / response |
 |---|---|
-| `command not found: npx` | Node not installed, or the shell has not picked it up — reopen the terminal |
-| Tools listed but every call fails | Editor not open, or the plugin not enabled |
-| Client connects, then hangs | Another MCP client already holds the session |
-| `take_explanation` returns `{"pending": true}` forever | The physics frame has not run. The observer uses `ProcessMode::ALWAYS` so a paused tree is *not* the cause — check the game is actually running |
-| A new `#[func]` is invisible | The Rust extension was not rebuilt. Godot cannot see a class until the library is |
-
-## Uninstall
-
-```sh
-rm -rf game/addons/godot_mcp
-```
-
-Nothing else in the tree refers to it.
+| `command not found: npx` | Install Node 20+ and reopen the shell. |
+| Tools list, but calls fail | Check the graphical editor, plugin enablement, exact endpoint, and owning client. |
+| A second client is rejected | Close the endpoint owner; clients are not queued and cannot take over. |
+| A new Rust `#[func]` is absent | Rebuild this worktree's GDExtension before opening the editor. |
+| `take_explanation` stays pending | The required physics frame did not run; verify that the runtime game, not merely the editor, was started. |
+| `project.godot` has an unrelated diff | Preserve it and stop. Do not restore over unexplained bytes. |

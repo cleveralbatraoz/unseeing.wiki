@@ -19,16 +19,17 @@ Installing the tools this page assumes is
 | pinned in | channel | used for |
 |---|---|---|
 | `rust/rust-toolchain.toml` | **stable** (1.97.1) | every native build, test, clippy run — laptop, droplet and CI compile with the identical compiler |
-| `rust/build-wasm.sh` | **nightly** | wasm **only** — gdext's web build needs `-Zbuild-std` and `-Zemscripten-wasm-eh`, both nightly-only |
+| `rust/build-wasm.sh` | **nightly-2026-05-25** | wasm **only** — gdext's web build needs `-Zbuild-std` and `-Zemscripten-wasm-eh`, both nightly-only |
 
 **Never promote that nightly into `rust-toolchain.toml`.** It would put
 desktop and CI on a moving compiler and forfeit the reproducibility the
 stable pin exists for. Never advance the nightly without testing the wasm
 build: the wasm-EH flag is the known trap.
 
-Also pinned: the Emscripten version (must match the Godot build), the link
-flags (must match Godot's web export settings), and Godot itself
-(`.godot-version`; `ci/pipeline.sh` refuses a mismatched binary).
+Also pinned in `rust/build-wasm.sh`: emsdk **4.0.20** (it must match the Godot
+build) and the link flags that must match Godot's Web export settings. Godot
+itself is `4.7.1.stable.official` in `.godot-version`; `ci/pipeline.sh` refuses
+a mismatched binary.
 
 **Only ONE Rust GDExtension can live in a wasm export.** Every native system
 joins the single crate. This is a gdext limitation, not a preference.
@@ -148,6 +149,26 @@ re-run blind. Default behaviour is unchanged.
 
 Useful env knobs: `SKIP_EXPORT=1` (checks only — the fast loop),
 `SKIP_SMOKE=1`, `GODOT=`, `PREBUILT_RUST=1`, `DEPLOY_DIR`, `CHECK_URL`.
+
+### Observed Debian baseline, not a new gate
+
+The audited `hp-local` setup at source
+`d6285b0bba84dd29846a9613c2e8081191e46cfd` ran all four commands below once
+with status 0 on 2026-08-24:
+
+| command | observed result |
+|---|---|
+| `CARGO_BUILD_JOBS=4 tools/bootstrap.sh` | 19 registered-class checks; `bootstrap: OK` |
+| `CARGO_BUILD_JOBS=4 SKIP_EXPORT=1 ci/pipeline.sh` | 568 Rust tests; 33 gdUnit suites / 361 cases; `ci: OK` |
+| `CARGO_BUILD_JOBS=4 ci/pipeline.sh` | wasm and Web export, precompression, and two Chromium smoke passes; `ci: OK` |
+| `CARGO_BUILD_JOBS=4 tools/export_linux.sh "Linux x86_64" build/linux/unseeing` | runnable embedded Linux executable plus adjacent `libunseeing_core.so`, no loose `.pck`; `export-linux: OK` |
+
+The exact commands, installed versions, durations, artifact hashes, generated
+paths, rollback limits, and retained evidence are in
+`docs/hp-local-development-setup.md`. Build output and reports remain ignored
+and must not be committed. This game-build evidence is independent of the
+2026-08-26 Godot MCP check, which intentionally proved only the editor bridge
+and did not start or drive the runtime game.
 
 ### Reading a failure
 

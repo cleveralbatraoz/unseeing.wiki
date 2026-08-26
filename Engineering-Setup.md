@@ -4,7 +4,8 @@ From a fresh clone to a running world. Four tools, one command.
 
 Sources of truth: `.godot-version`, `rust/rust-toolchain.toml`,
 `tools/lib/engine.sh`, `tools/bootstrap.sh`, `tools/bootstrap.ps1`,
-`tools/run_game.sh`, `ci/pipeline.sh`.
+`tools/run_game.sh`, `ci/pipeline.sh`, and the audited Debian guide
+`docs/hp-local-development-setup.md`.
 
 ---
 
@@ -94,6 +95,33 @@ reported immediately rather than after a full release build.
 size guard and the GDScript-placement policy, and an unconfigured clone commits
 past both without a word.
 
+### Audited Debian 13 / `hp-local` baseline
+
+For a complete Debian workstation rather than the short bootstrap path, follow
+`docs/hp-local-development-setup.md` in the game repository. It is both a
+step-by-step onboarding guide and the change ledger for `hp-local` (host
+`antisleep`, x86_64 Debian 13). Do not copy its dated absolute rollback paths
+onto another account.
+
+The checked-in pins used by that guide are:
+
+| Tool | Exact project contract | Owning file |
+|---|---|---|
+| Godot editor and templates | `4.7.1.stable.official` | `.godot-version` |
+| native Rust | `1.97.1`, plus `rustfmt`, `clippy`, and the six declared desktop targets | `rust/rust-toolchain.toml` |
+| Web Rust | `nightly-2026-05-25`, `rust-src`, `wasm32-unknown-emscripten` | `rust/build-wasm.sh` |
+| Emscripten | emsdk `4.0.20` | `rust/build-wasm.sh` |
+| gdtoolkit | `4.*` | `README.md`, checked by `ci/pipeline.sh` |
+| optional editor bridge | `@satelliteoflove/godot-mcp@4.1.0` with Node 20+ | `.mcp.json`, `tools/setup-mcp.sh` |
+
+On 2026-08-24 the guide's clean source baseline
+`d6285b0bba84dd29846a9613c2e8081191e46cfd` passed the 19-class bootstrap,
+568 Rust tests, 33 gdUnit suites / 361 cases, the full wasm/Web export and two
+Chromium render smokes, and the Linux x86_64 export. The Linux output was the
+embedded game executable plus `libunseeing_core.so`, with no loose `.pck`.
+Those are dated observations, not replacement constants; the checked-in files
+above remain authoritative.
+
 ## 4. Running the game
 
 ```sh
@@ -134,7 +162,7 @@ The same script runs locally and in CI. See
 
 | For | Install |
 |---|---|
-| the Godot editor bridge (`tools/setup-mcp.sh`) | Node 20+ |
+| the Godot editor bridge (`tools/setup-mcp.sh`) | Node 20+; the script installs exact godot-mcp 4.1.0 |
 | the web smoke test | Chrome or Chromium, and Python 3 |
 | the wasm build (`rust/build-wasm.sh`) | emsdk |
 | agent plugins (`tools/setup-agents.sh`) | Python 3, and Claude Code or Codex |
